@@ -1,11 +1,16 @@
 import * as THREE from "three";
 import geoConstants from "../../geo_constants.json";
-import { onTracesChanged } from "./gpxPainter.js";
 import { buildVerticalDiffuseMaterial, disposeLayerMaterials, replaceMeshMaterial } from "./layers.js";
 import { localToWork } from "./terrainPack.js";
 import { applySkirtAndNormals } from "./tileSkirtAndNormals.js";
 import { WMTS_SOURCE_MAX_ZOOM, mercBounds } from "./wmts.js";
-import { currentMapSource, peekWmtsTexture, repaintTraces, wmtsTexture } from "./wmtsTextures.js";
+import {
+  currentMapSource,
+  currentMapSourceGeneration,
+  peekWmtsTexture,
+  sentinelTexture,
+  wmtsTexture,
+} from "./wmtsTextures.js";
 import { WORK_TO_MERC } from "./workFrame.js";
 
 const CELL_LEVEL = geoConstants.cell_level.value;
@@ -20,6 +25,9 @@ function tileKeyFromUrl(url) {
 }
 
 const meshes = new Map();
+let slopeLayerEnabled = false;
+let slopeLayerGeneration = 0;
+let sentinelFailureGeneration = -1;
 
 const _vertex = new THREE.Vector3();
 
@@ -38,13 +46,35 @@ function bakeUVs(mesh, key) {
   mesh.geometry.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
 }
 
-function applyTexture(mesh, key, texture) {
+function slopeUvTransform(tileKey, slopeKey) {
+  const tileBounds = mercBounds(tileKey.z, tileKey.x, tileKey.y);
+  const slopeBounds = mercBounds(slopeKey.z, slopeKey.x, slopeKey.y);
+  const scale = tileBounds.s / slopeBounds.s;
+  return new THREE.Vector4(
+    scale,
+    scale,
+    (tileBounds.x0 - slopeBounds.x0) / slopeBounds.s,
+    (tileBounds.y0 - slopeBounds.y0) / slopeBounds.s,
+  );
+}
+
+function applyTexture(mesh, key, texture, slopeTexture = null, slopeKey = null, sentinelNoData = false) {
   const tag = key && `${key.z}/${key.x}/${key.y}`;
   if (tag && mesh.userData.uvKey !== tag) {
     bakeUVs(mesh, key);
     mesh.userData.uvKey = tag;
   }
-  replaceMeshMaterial(mesh, buildVerticalDiffuseMaterial(texture));
+  const slopeUv = slopeTexture ? slopeUvTransform(key, slopeKey) : undefined;
+  replaceMeshMaterial(
+    mesh,
+    buildVerticalDiffuseMaterial(texture, slopeTexture, 0.5, slopeUv, sentinelNoData && Boolean(texture)),
+  );
+}
+
+export function setSlopeLayerEnabled(enabled) {
+  if (slopeLayerEnabled === enabled) return;
+  slopeLayerEnabled = enabled;
+  slopeLayerGeneration++;
 }
 
 async function prepareMesh(mesh, tileKey, transform) {
@@ -75,24 +105,47 @@ const meshPrepPlugin = {
 
 async function drapeMesh(mesh, tileKey) {
   const sourceKey = currentMapSource();
-  const source = wmtsTexture(tileKey.x, tileKey.y, tileKey.z, sourceKey);
-  if (!source) {
-    applyTexture(mesh, null, null);
-    return;
+  const generation = currentMapSourceGeneration();
+  const slopesEnabled = slopeLayerEnabled;
+  const slopesGeneration = slopeLayerGeneration;
+  const source = sourceKey === "sentinel"
+    ? sentinelTexture(tileKey.x, tileKey.y, tileKey.z)
+    : wmtsTexture(tileKey.x, tileKey.y, tileKey.z, sourceKey);
+  const slopeSource = slopesEnabled ? wmtsTexture(tileKey.x, tileKey.y, tileKey.z, "slopes") : null;
+  const texturePromise = source.texture.catch((err) => {
+    if (sourceKey === "sentinel") {
+      if (sentinelFailureGeneration !== generation) {
+        console.warn("Sentinel imagery unavailable; showing terrain without imagery.", err);
+        sentinelFailureGeneration = generation;
+      }
+    } else {
+      console.warn(`${sourceKey} imagery unavailable; showing terrain without imagery.`, err);
+    }
+    return null;
+  });
+  const slopeTexturePromise = slopeSource?.texture.catch((err) => {
+    console.warn("Slope WMTS draping failed", err);
+    return null;
+  }) ?? Promise.resolve(null);
+  const [texture, slopeTexture] = await Promise.all([texturePromise, slopeTexturePromise]);
+  if (
+    mesh.parent &&
+    currentMapSource() === sourceKey &&
+    currentMapSourceGeneration() === generation &&
+    slopeLayerEnabled === slopesEnabled &&
+    slopeLayerGeneration === slopesGeneration
+  ) {
+    applyTexture(mesh, source.key, texture, slopeTexture, slopeSource?.key, sourceKey === "sentinel");
   }
-  const texture = await source.texture;
-  if (mesh.parent && currentMapSource() === sourceKey) applyTexture(mesh, source.key, texture);
 }
 
 /**
- * Drapes IGN WMTS imagery (ortho or plan) over every mesh an OGC3DTilesLayer
- * loads. Returns refreshTextures() to re-drape the loaded tiles after
- * setMapSource() switches which layer is served.
+ * Drapes map imagery over every mesh an OGC3DTilesLayer loads. Returns
+ * refreshTextures() to re-drape the loaded tiles after setMapSource() switches
+ * which layer is served.
  */
 export function installWmtsDraping(view, tilesLayer) {
   const redraw = () => view.notifyChange(view.camera3D);
-
-  onTracesChanged(() => repaintTraces().then(redraw, redraw));
 
   tilesLayer.tilesRenderer.registerPlugin(meshPrepPlugin);
 

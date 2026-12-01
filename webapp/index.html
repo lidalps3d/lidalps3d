@@ -274,6 +274,32 @@
       width: 110px;
     }
 
+    .env-mode-selector {
+      grid-column: 1 / -1;
+      display: grid;
+      gap: 4px;
+    }
+
+    .env-mode-options {
+      display: flex;
+      gap: 12px;
+    }
+
+    .env-mode-selector label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+
+    .env-control-group {
+      display: contents;
+    }
+
+    .env-control-group[hidden] {
+      display: none !important;
+    }
+
     .tool-panel button {
       border: none;
       border-radius: 6px;
@@ -284,6 +310,9 @@
     }
 
     #gpx-panel {
+      box-sizing: border-box;
+      width: 420px;
+      max-width: calc(100vw - 20px);
       grid-template-columns: auto minmax(0, 1fr);
     }
 
@@ -583,6 +612,18 @@
       opacity: 1;
     }
 
+    #sentinel-date-display {
+      position: fixed;
+      right: 10px;
+      bottom: 40px;
+      z-index: 11;
+      background: rgba(10, 20, 35, 0.75);
+      padding: 4px 8px;
+      border-radius: 8px;
+      font: 11px system-ui, sans-serif;
+      color: #cdd8e6;
+    }
+
     /* Mobile: bigger touch targets and a simple vertical stack so the
          toggles, search bar and panels stop overlapping on narrow screens. */
     @media (max-width: 640px) {
@@ -637,6 +678,10 @@
         font-size: 14px;
       }
 
+      #gpx-panel {
+        width: auto;
+      }
+
       #help-panel #help-desktop {
         display: none;
       }
@@ -659,18 +704,26 @@
     <div class="tool">
       <button id="env-toggle" title="Soleil, lumière et brume">☀️</button>
       <div id="env-panel" class="tool-panel">
-        <label for="env-enabled">Éclairage</label>
-        <input type="checkbox" id="env-enabled" checked />
-        <span></span>
-        <label for="shadows-enabled">Ombres</label>
-        <input type="checkbox" id="shadows-enabled" />
-        <span></span>
-        <label for="sun-date">Date (Hauteur du soleil)</label>
-        <input type="date" id="sun-date" />
-        <span></span>
-        <label for="sun-time">Heure (Azimut du soleil)</label>
-        <input type="range" id="sun-time" min="0" max="1425" step="15" value="720" />
-        <span id="sun-time-value">12:00</span>
+        <div class="env-mode-selector" role="radiogroup" aria-labelledby="env-mode-title">
+          <strong id="env-mode-title">Éclairage</strong>
+          <div class="env-mode-options">
+            <label><input type="radio" name="lighting-mode" value="relief" checked /> Simple</label>
+            <label><input type="radio" name="lighting-mode" value="sun" /> Avancée</label>
+          </div>
+        </div>
+        <div id="sun-controls" class="env-control-group" hidden>
+          <label for="sun-date">Date</label>
+          <input type="date" id="sun-date" />
+          <span></span>
+          <label for="sun-time">Heure</label>
+          <input type="range" id="sun-time" min="0" max="1439" step="1" value="720" />
+          <span id="sun-time-value">12:00</span>
+        </div>
+        <div id="shadow-controls" class="env-control-group" hidden>
+          <label for="shadows-enabled">Ombres</label>
+          <input type="checkbox" id="shadows-enabled" checked />
+          <span></span>
+        </div>
         <label for="shadowLift">Eclaircir</label>
         <input type="range" id="shadowLift" min="0.5" max="2" step="0.05" value="1.2" />
         <span id="shadowLift-value">1.20</span>
@@ -684,8 +737,13 @@
       <div id="layer-panel" class="tool-panel hidden">
         <label><input type="radio" name="layer-source" value="ortho" checked /> Photo aérienne</label>
         <label><input type="radio" name="layer-source" value="plan" /> Plan IGN</label>
+        <label>
+          <input type="radio" name="layer-source" value="sentinel" />
+          Sentinel-2
+          <span id="sentinel-status" aria-live="polite">— vérification</span>
+        </label>
         <label><input type="radio" name="layer-source" value="opentopomap" /> OpenTopoMap</label>
-        <label><input type="radio" name="layer-source" value="none" /> Aucune (relief seul)</label>
+        <label><input type="checkbox" id="slope-layer" /> Pentes</label>
       </div>
     </div>
     <div class="tool">
@@ -823,8 +881,10 @@
     <a href="https://github.com/lidalps3d/lidalps3d/blob/main/NOTICE.md" target="_blank" rel="noopener">
       <img src="/credits/opentopomap-logo.ico" alt="OpenTopoMap" />
     </a>
+    <a href="https://dataspace.copernicus.eu/" target="_blank" rel="noopener">Copernicus Sentinel-2</a>
     <a href="https://github.com/lidalps3d/lidalps3d/blob/main/NOTICE.md" target="_blank" rel="noopener">Crédits</a>
   </div>
+  <div id="sentinel-date-display" class="hidden" aria-live="polite"></div>
   <script type="module" src="/src/main.js"></script>
 </body>
 
