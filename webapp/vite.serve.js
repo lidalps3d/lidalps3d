@@ -29,6 +29,9 @@ const assetCacheHeadersPlugin = () => ({
 export default defineConfig({
   ...baseConfig,
   plugins: [...servePlugins(), assetCacheHeadersPlugin()],
+  // Avoid silently serving a different/stale app when another process owns
+  // the expected localhost:5173 address.
+  server: { ...baseConfig.server, port: 5173, strictPort: true },
   define: {
     __TEST_CONTROLS__: "false",
     __API_BASE_URL__: JSON.stringify(ASSET_BASE_URL),

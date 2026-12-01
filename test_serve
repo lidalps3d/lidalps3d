@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Start alpineview_api plus the frontend dev server (which proxies the asset
-# routes to it). With --remote, assets come from the OVH S3 bucket instead of
-# webapp/public and no local API is started.
+# Start the frontend dev server; local assets are served directly from
+# webapp/public. With --remote, assets come from the OVH S3 bucket instead.
 # Usage: ./test_serve [--remote]
 
 set -euo pipefail
