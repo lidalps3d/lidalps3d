@@ -1,8 +1,8 @@
 import * as THREE from "three";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 globalThis.__API_BASE_URL__ = "";
-const { cumulativeDist, parseGpx, pointAt } = await import("../src/gpsCamera.js");
+const { cumulativeDist, initGpsCamera, parseGpx, pointAt } = await import("../src/gpsCamera.js");
 
 const GPX = `<?xml version="1.0"?>
 <gpx version="1.1">
@@ -14,6 +14,11 @@ const GPX = `<?xml version="1.0"?>
     <trkpt lat="45.0" lon="6.4"/>
   </trkseg></trk>
 </gpx>`;
+
+afterEach(() => {
+  document.getElementById("gpx-panel")?.remove();
+  vi.unstubAllGlobals();
+});
 
 describe("parseGpx", () => {
   it("keeps segments of at least two points, with elevation defaulting to 0", () => {
@@ -55,5 +60,62 @@ describe("pointAt", () => {
     expect(pointAt(points, cumDist, 50).toArray()).toEqual([30, 20, 80]);
     expect(pointAt(points, cumDist, -5).toArray()).toEqual([0, 0, 0]);
     expect(pointAt(points, cumDist, 999).toArray()).toEqual([30, 40, 130]);
+  });
+});
+
+describe("initGpsCamera", () => {
+  it("keeps playback within iTowns' pitch range and leaves the camera free afterward", async () => {
+    document.body.innerHTML = `
+      <div id="gpx-panel">
+        <span id="gpx-status"></span>
+        <button id="gpx-play" disabled></button>
+        <input id="gpx-pos" type="range" max="1000" disabled>
+        <input id="gpx-speed" value="1">
+        <input id="gpx-file" type="file">
+        <input id="gpx-follow-ground" type="checkbox" checked>
+      </div>`;
+    let frame;
+    vi.stubGlobal("requestAnimationFrame", vi.fn((callback) => { frame = callback; }));
+
+    const camera3D = new THREE.PerspectiveCamera();
+    camera3D.position.set(123, 456, 789);
+    camera3D.quaternion.setFromEuler(new THREE.Euler(0.2, 0.3, 0.4));
+    const position = camera3D.position.clone();
+    const quaternion = camera3D.quaternion.clone();
+    const controls = {
+      enabled: true,
+      minZenithAngle: THREE.MathUtils.degToRad(5),
+      maxZenithAngle: THREE.MathUtils.degToRad(80),
+    };
+    const view = { camera3D, controls, notifyChange: vi.fn() };
+    initGpsCamera(view, { object3d: new THREE.Group() });
+
+    const fileInput = document.getElementById("gpx-file");
+    const loadFile = async () => {
+      const file = { text: vi.fn().mockResolvedValue(GPX) };
+      Object.defineProperty(fileInput, "files", { configurable: true, value: [file] });
+      fileInput.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => expect(file.text).toHaveBeenCalled());
+      await vi.waitFor(() => expect(document.getElementById("gpx-status").textContent).toContain("points"));
+    };
+
+    await loadFile();
+    expect(controls.enabled).toBe(true);
+    expect(camera3D.position.equals(position)).toBe(true);
+    expect(camera3D.quaternion.equals(quaternion)).toBe(true);
+
+    document.getElementById("gpx-play").click();
+    expect(controls.enabled).toBe(false);
+    frame(performance.now() + 100);
+    const cameraDirection = new THREE.Vector3(0, 0, -1).applyQuaternion(camera3D.quaternion);
+    const zenithAngle = Math.acos(THREE.MathUtils.clamp(-cameraDirection.z, -1, 1));
+    expect(zenithAngle).toBeGreaterThan(controls.minZenithAngle);
+    expect(zenithAngle).toBeLessThan(controls.maxZenithAngle - THREE.MathUtils.degToRad(1));
+
+    document.getElementById("gpx-play").click();
+    expect(controls.enabled).toBe(true);
+    await loadFile();
+    expect(controls.enabled).toBe(true);
+    expect(camera3D.position.equals(position)).toBe(false);
   });
 });

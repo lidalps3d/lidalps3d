@@ -3,7 +3,7 @@ import * as itowns from "itowns";
 import MarkdownIt from "markdown-it";
 import * as THREE from "three";
 import { KIND_CLASS, fetchCellPois, fetchDocDetail, fetchWaypointDetail, resolveEmbeddedImages } from "./camptocampApi.js";
-import { setActiveTraces } from "./gpxPainter.js";
+import { setActiveTraces } from "./gpxOverlay.js";
 import { createPoiOcclusion } from "./poiOcclusion.js";
 import { mercToLocal } from "./workFrame.js";
 

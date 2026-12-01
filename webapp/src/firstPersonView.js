@@ -6,7 +6,7 @@ import { clampCameraZenith } from "./utils.js";
 const EYE_HEIGHT = 1.7;
 const HEIGHTMAP_TILE_GRID_SIZE = 16;
 const ADJACENCY_MARGIN_M = 1;
-const MOVE_SPEED = 8;
+const MOVE_SPEED = 15;
 const SPRINT_MULTIPLIER = 4;
 const LOOK_SENSITIVITY = 0.0025;
 const MAX_PITCH = THREE.MathUtils.degToRad(150);

@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { setActiveTraces } from "./gpxPainter.js";
+import { setActiveTraces } from "./gpxOverlay.js";
 import { wgs84ToWebMercator } from "./proj.js";
 import { mercToLocal } from "./workFrame.js";
 
@@ -10,7 +10,7 @@ const SMOOTH_ROTATION_COEFF = 1.;
 const SMOOTH_HEIGHT_COEFF = 0.5;
 const CAST_STEP = 3;
 const RAY_START_Z = 5000;
-const FIXED_PITCH = THREE.MathUtils.degToRad(0);
+const ZENITH_ANGLE_MARGIN = THREE.MathUtils.degToRad(2);
 
 export function parseGpx(text) {
   const doc = new DOMParser().parseFromString(text, "application/xml");
@@ -85,7 +85,11 @@ export function initGpsCamera(view, tilesLayer) {
   }
 
   const aim = new THREE.Quaternion();
-  const aimEuler = new THREE.Euler(Math.PI / 2 + FIXED_PITCH, 0, 0, "ZYX");
+  const maxPlaybackZenith = Math.max(
+    view.controls.minZenithAngle,
+    view.controls.maxZenithAngle - ZENITH_ANGLE_MARGIN,
+  );
+  const aimEuler = new THREE.Euler(Math.min(Math.PI / 2, maxPlaybackZenith), 0, 0, "ZYX");
   let aimed = false;
   let smoothZ = null;
 
@@ -142,6 +146,7 @@ export function initGpsCamera(view, tilesLayer) {
       return;
     }
     if (!segs.length) { status.textContent = "Aucune trace dans ce GPX"; return; }
+    setPlaying(false);
     setActiveTraces(segs.map((s) => s.map((p) => p.merc)));
 
     path = segs.flatMap((s) => s.map((p) => p.pos));
@@ -153,8 +158,8 @@ export function initGpsCamera(view, tilesLayer) {
     castD = null;
     playBtn.disabled = false;
     posInput.disabled = false;
+    posInput.value = "0";
     status.textContent = `${path.length} points · ${(dist[dist.length - 1] / 1000).toFixed(1)} km`;
-    place(0);
   }
 
   fileInput.addEventListener("change", async () => {
