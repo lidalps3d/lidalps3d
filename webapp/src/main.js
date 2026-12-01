@@ -3,6 +3,7 @@ import * as itowns from "itowns";
 import * as THREE from "three";
 import { initEnvironment } from "./environment.js";
 import { initFirstPerson } from "./firstPerson.js";
+import { installGpxOverlay } from "./gpxOverlay.js";
 import { initBuildings } from "./overlays.js";
 import { initPoi } from "./poiLayer.js";
 import { initPointCloudPicker } from "./pointCloud.js";
@@ -164,8 +165,9 @@ view.getPickingPositionFromDepth = (mouseCoords, target = new THREE.Vector3()) =
   };
 }
 
-const { setSunDate, setEnabled, setShadowsEnabled } = initEnvironment(view);
+const { setSunDate, setLightingMode, setShadowsEnabled } = initEnvironment(view);
 const { refreshTextures } = installWmtsDraping(view, tilesLayer);
+installGpxOverlay(view, tilesLayer);
 
 tilesLayer.tilesRenderer.addEventListener("needs-update", () => {
   view.notifyChange(tilesLayer);
@@ -195,7 +197,7 @@ tilesLayer.tilesRenderer.addEventListener("tiles-load-end", () => {
 initBuildings(view);
 initPoi(view, tilesLayer);
 
-initUi(view, { setSunDate, setEnabled, setShadowsEnabled, refreshTextures, tilesLayer });
+initUi(view, { setSunDate, setLightingMode, setShadowsEnabled, refreshTextures, tilesLayer });
 
 // Debug helper: jump to wherever the tileset actually is, whatever the placement.
 window.frameTileset = () => {

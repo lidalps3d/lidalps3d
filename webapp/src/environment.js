@@ -1,6 +1,6 @@
 import * as itowns from "itowns";
 import * as THREE from "three";
-import { setTerrainLightingEnabled } from "./layers.js";
+import { setTerrainLightingEnabled, setTerrainLightingMode } from "./layers.js";
 import { sunDirectionAt } from "./sun.js";
 import { setSunDirection } from "./sunLighting.js";
 
@@ -38,6 +38,7 @@ function skyStops(sunUp) {
 }
 
 const _sunDir = new THREE.Vector3(0.5, -0.8, 1.0).normalize();
+const RELIEF_SUN_DIR = new THREE.Vector3(0.55, -0.35, 0.85).normalize();
 const _fwd = new THREE.Vector3();
 const SHADOW_DIST = 16000;
 const SHADOW_GROUND_Z = 1500;
@@ -52,9 +53,11 @@ export function initEnvironment(view) {
   const renderer = view.mainLoop.gfxEngine.renderer;
   renderer.shadowMap.enabled = false;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  let _shadows = false;
 
   const scene = view.scene;
+  let lightingMode = "relief";
+  let sunDate = new Date();
+  let shadowsEnabled = true;
 
   const ambient = new THREE.AmbientLight(0xffffff, 0.4);
   scene.add(ambient);
@@ -120,7 +123,7 @@ export function initEnvironment(view) {
   view.addFrameRequester(itowns.MAIN_LOOP_EVENTS.BEFORE_RENDER, () => {
     const cam = view.camera3D.position;
     skySphere.position.copy(cam);
-    const aboveHorizon = _enabled && _sunDir.z > -0.02;
+    const aboveHorizon = _enabled && lightingMode === "sun" && _sunDir.z > -0.02;
     sunMesh.visible = aboveHorizon;
     sunGlow.visible = aboveHorizon;
     if (aboveHorizon) {
@@ -146,7 +149,7 @@ export function initEnvironment(view) {
     sunGlow.updateMatrixWorld();
   });
 
-  function setSunDate(date) {
+  function applySunDate(date) {
     const old = sunDirectionAt(date);
     _sunDir.set(old.x, -old.z, old.y).normalize();
     setSunDirection(_sunDir);
@@ -158,6 +161,33 @@ export function initEnvironment(view) {
     const c = drawSky(_sunDir.z);
     scene.fog.color.copy(c);
     scene.background.copy(c);
+    view.notifyChange(view.camera3D);
+  }
+
+  function setSunDate(date) {
+    sunDate = date;
+    if (lightingMode === "sun") applySunDate(date);
+  }
+
+  function setLightingMode(mode) {
+    if (mode !== "relief" && mode !== "sun") {
+      throw new TypeError(`Unknown lighting mode: ${mode}`);
+    }
+    lightingMode = mode;
+    setTerrainLightingMode(mode);
+
+    if (mode === "relief") {
+      _sunDir.copy(RELIEF_SUN_DIR);
+      setSunDirection(_sunDir);
+      sun.intensity = 0.35;
+      ambient.intensity = 0.65;
+      const c = drawSky(0.5);
+      scene.fog.color.copy(c);
+      scene.background.copy(c);
+    } else {
+      applySunDate(sunDate);
+    }
+    applyShadowState();
     view.notifyChange(view.camera3D);
   }
 
@@ -179,13 +209,17 @@ export function initEnvironment(view) {
     view.notifyChange(view.camera3D);
   }
 
-  // three bakes USE_SHADOWMAP / NUM_DIR_LIGHT_SHADOWS into cached programs and
-  // keyed material properties. Changing the flags without dropping those caches
-  // leaves a program expecting directionalShadowMatrix[1] while the light state
-  // array is empty -> crash on upload. Emptying the cache forces a clean
-  // recompile against the new state.
+  function setShadowsEnabled(on) {
+    shadowsEnabled = on;
+    applyShadowState();
+    view.notifyChange(view.camera3D);
+  }
+
+  // Changing shadow-map flags changes Three's compiled shader variant.
+  // Clear its caches so materials are recompiled against the new light state.
   function applyShadowState() {
-    const active = _shadows && _enabled;
+    const active = shadowsEnabled && _enabled && lightingMode === "sun";
+    if (renderer.shadowMap.enabled === active && sun.castShadow === active) return;
     renderer.shadowMap.enabled = active;
     sun.castShadow = active;
     renderer.shadowMap.needsUpdate = true;
@@ -193,14 +227,8 @@ export function initEnvironment(view) {
     renderer.properties.dispose();
   }
 
-  function setShadowsEnabled(on) {
-    _shadows = on;
-    applyShadowState();
-    view.notifyChange(view.camera3D);
-  }
-
-  setSunDate(new Date());
-  return { setSunDate, setEnabled, setShadowsEnabled };
+  setLightingMode("relief");
+  return { setSunDate, setLightingMode, setEnabled, setShadowsEnabled };
 }
 
 export class TileLightingLayer extends itowns.Layer {
