@@ -13,6 +13,8 @@ const MAX_PITCH = THREE.MathUtils.degToRad(150);
 const UP = new THREE.Vector3(0, 0, 1);
 const JOYSTICK_RADIUS = 50;
 const TOUCH_LOOK_SPEED = 0.8;
+export const EXIT_VIEW_DISTANCE = 500;
+export const EXIT_VIEW_ZENITH = THREE.MathUtils.degToRad(65);
 
 function createStaticJoystick(side) {
   const base = document.createElement("div");
@@ -36,8 +38,14 @@ function createStaticJoystick(side) {
   const onMove = (e) => {
     if (e.pointerId !== pointerId) return;
     const rect = base.getBoundingClientRect();
-    const dx = THREE.MathUtils.clamp(e.clientX - (rect.left + rect.width / 2), -JOYSTICK_RADIUS, JOYSTICK_RADIUS);
-    const dy = THREE.MathUtils.clamp(e.clientY - (rect.top + rect.height / 2), -JOYSTICK_RADIUS, JOYSTICK_RADIUS);
+    let dx = e.clientX - (rect.left + rect.width / 2);
+    let dy = e.clientY - (rect.top + rect.height / 2);
+    const distance = Math.hypot(dx, dy);
+    if (distance > JOYSTICK_RADIUS) {
+      const scale = JOYSTICK_RADIUS / distance;
+      dx *= scale;
+      dy *= scale;
+    }
     knob.style.left = `${JOYSTICK_RADIUS + dx}px`;
     knob.style.top = `${JOYSTICK_RADIUS + dy}px`;
     state.vecX = dx / JOYSTICK_RADIUS;
@@ -214,7 +222,7 @@ export async function enterFirstPerson(view, tilesLayer, spawnPoint) {
   const initDir = new THREE.Vector3();
   camera.getWorldDirection(initDir);
   let yaw = Math.atan2(-initDir.x, initDir.y);
-  let pitch = 0;
+  let pitch = Math.PI / 2;
 
   const keys = new Set();
   const onKeyDown = (e) => {
@@ -350,6 +358,14 @@ export async function enterFirstPerson(view, tilesLayer, spawnPoint) {
     exitButton.remove();
     if (document.pointerLockElement === view.domElement) document.exitPointerLock();
 
+    const focus = new THREE.Vector3(playerX, playerY, cameraZ - EYE_HEIGHT);
+    const horizontalDistance = EXIT_VIEW_DISTANCE * Math.sin(EXIT_VIEW_ZENITH);
+    const verticalDistance = EXIT_VIEW_DISTANCE * Math.cos(EXIT_VIEW_ZENITH);
+    const exitForward = new THREE.Vector3(-Math.sin(yaw), Math.cos(yaw), 0);
+    camera.position.copy(focus).addScaledVector(exitForward, -horizontalDistance);
+    camera.position.z += verticalDistance;
+    camera.lookAt(focus);
+    camera.updateMatrixWorld(true);
     clampCameraZenith(camera);
     view.addFrameRequester(itowns.MAIN_LOOP_EVENTS.AFTER_CAMERA_UPDATE, view.controls._handlerUpdate);
     view.controls.enabled = controlsWereEnabled;
