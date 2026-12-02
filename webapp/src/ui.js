@@ -111,12 +111,12 @@ function initLayerPanel(view, refreshTextures) {
 
   latestSentinelDate().then((date) => {
     if (!date) {
-      sentinelStatus.textContent = "— aucune image récente";
+      sentinelStatus.textContent = "— aucune image <30j <25% nuages";
       return;
     }
 
     sentinelInput.disabled = false;
-    sentinelStatus.textContent = "— image disponible";
+    sentinelStatus.textContent = "— image dispo <30j <25% nuages";
     if (restoreSentinel) {
       sentinelInput.checked = true;
       sentinelDateDisplay.classList.remove("hidden");
