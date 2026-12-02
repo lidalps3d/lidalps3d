@@ -165,7 +165,17 @@ function initLayerPanel(view, refreshTextures) {
   });
 }
 
-function initEnvPanel(view, { setSunDate, setLightingMode, setShadowsEnabled }) {
+function initEnvPanel(view, {
+  setSunDate,
+  setLightingMode,
+  setSimpleSunDirection,
+  setSunDirectionMode,
+  setAdvancedSunDirection,
+  setDirectionalIntensity,
+  setAdvancedLightingParameters,
+  setFogDensityCoefficient,
+  setShadowsEnabled,
+}) {
   const lightingModeInputs = document.querySelectorAll("input[name=lighting-mode]");
   const shadowsInput = document.getElementById("shadows-enabled");
   shadowsInput.addEventListener("change", () => {
@@ -179,20 +189,100 @@ function initEnvPanel(view, { setSunDate, setLightingMode, setShadowsEnabled }) 
   const sunTimeInput = document.getElementById("sun-time");
   const sunTimeValue = document.getElementById("sun-time-value");
   const sunControls = document.getElementById("sun-controls");
-  const shadowControls = document.getElementById("shadow-controls");
+  const simpleControls = document.getElementById("simple-light-controls");
+  const advancedControls = document.getElementById("advanced-light-controls");
+  const manualSunControls = document.getElementById("manual-sun-controls");
+  const advancedModifierControls = document.getElementById("advanced-modifier-controls");
+  const directionalIntensityControls = document.getElementById("directional-intensity-controls");
+  const advancedIntensitySlot = document.getElementById("advanced-directional-intensity-slot");
+
+  const simpleSunDirections = document.querySelectorAll("input[name=simple-sun-direction]");
+  const applySimpleSunDirection = () => {
+    const direction = [...simpleSunDirections].find((input) => input.checked)?.value ?? "west";
+    setSimpleSunDirection(direction);
+  };
+
+  const advancedSunSources = document.querySelectorAll("input[name=advanced-sun-source]");
+  const directionalIntensity = document.getElementById("directional-light-intensity");
+  const directionalIntensityValue = document.getElementById("directional-light-intensity-value");
+  const ambientIntensity = document.getElementById("ambient-intensity");
+  const ambientIntensityValue = document.getElementById("ambient-intensity-value");
+  const opposingFill = document.getElementById("opposing-fill");
+  const opposingFillValue = document.getElementById("opposing-fill-value");
+  const sunAzimuth = document.getElementById("sun-azimuth");
+  const sunAzimuthValue = document.getElementById("sun-azimuth-value");
+  const sunElevation = document.getElementById("sun-elevation");
+  const sunElevationValue = document.getElementById("sun-elevation-value");
+
+  function applyAdvancedDirection() {
+    const lightingMode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
+    if (lightingMode !== "sun") return;
+    const source = [...advancedSunSources].find((input) => input.checked)?.value ?? "solar";
+    setSunDirectionMode(source);
+    sunControls.hidden = source !== "solar";
+    manualSunControls.hidden = source !== "manual";
+    advancedIntensitySlot.append(directionalIntensityControls);
+    if (source === "manual") {
+      const azimuth = Number(sunAzimuth.value);
+      const elevation = Number(sunElevation.value);
+      setAdvancedSunDirection(azimuth, elevation);
+      applyDirectionalIntensity();
+      sunAzimuthValue.textContent = `${azimuth}°`;
+      sunElevationValue.textContent = `${elevation}°`;
+    }
+  }
 
   function applyLightingMode() {
     const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
     const isSunMode = mode === "sun";
     setLightingMode(mode);
-    sunControls.hidden = !isSunMode;
-    shadowControls.hidden = !isSunMode;
+    simpleControls.hidden = isSunMode;
+    advancedControls.hidden = !isSunMode;
+    advancedModifierControls.hidden = !isSunMode;
+    if (isSunMode) {
+      applyAdvancedDirection();
+      applyAdvancedLightingParameters();
+    } else {
+      simpleControls.append(directionalIntensityControls);
+      applySimpleSunDirection();
+      applyDirectionalIntensity();
+    }
+  }
+
+  function applyDirectionalIntensity() {
+    const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
+    const source = [...advancedSunSources].find((input) => input.checked)?.value ?? "solar";
+    if (mode === "sun" && source === "solar") return;
+    const coefficient = Number(directionalIntensity.value);
+    setDirectionalIntensity(coefficient);
+    directionalIntensityValue.textContent = coefficient.toFixed(2);
+  }
+
+  function applyAdvancedLightingParameters() {
+    const ambientCoefficient = Number(ambientIntensity.value);
+    const opposingFillCoefficient = Number(opposingFill.value);
+    setAdvancedLightingParameters(ambientCoefficient, opposingFillCoefficient);
+    ambientIntensityValue.textContent = ambientCoefficient.toFixed(2);
+    opposingFillValue.textContent = opposingFillCoefficient.toFixed(2);
   }
 
   setShadowsEnabled(shadowsInput.checked);
   for (const input of lightingModeInputs) {
     input.addEventListener("change", applyLightingMode);
   }
+
+  for (const input of simpleSunDirections) {
+    input.addEventListener("change", applySimpleSunDirection);
+  }
+  for (const input of advancedSunSources) {
+    input.addEventListener("change", applyAdvancedDirection);
+  }
+  directionalIntensity.addEventListener("input", applyDirectionalIntensity);
+  for (const input of [ambientIntensity, opposingFill]) {
+    input.addEventListener("input", applyAdvancedLightingParameters);
+  }
+  sunAzimuth.addEventListener("input", applyAdvancedDirection);
+  sunElevation.addEventListener("input", applyAdvancedDirection);
 
   function minutesToHHMM(minutes) {
     return `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -220,10 +310,10 @@ function initEnvPanel(view, { setSunDate, setLightingMode, setShadowsEnabled }) 
   const brightnessInput = document.getElementById("shadowLift");
   const brightnessValue = document.getElementById("shadowLift-value");
   const applyShadowLift = () => {
-    const v = brightnessInput.disabled ? 1 : parseFloat(brightnessInput.value);
-    brightnessInput.value = String(v);
-    setShadowLift(v);
-    brightnessValue.textContent = v.toFixed(2);
+    const coefficient = brightnessInput.disabled ? 0 : parseFloat(brightnessInput.value);
+    brightnessInput.value = String(coefficient);
+    setShadowLift(1 + coefficient);
+    brightnessValue.textContent = coefficient.toFixed(2);
   };
   applyShadowLift();
   brightnessInput.addEventListener("input", () => {
@@ -234,10 +324,9 @@ function initEnvPanel(view, { setSunDate, setLightingMode, setShadowsEnabled }) 
   const fogInput = document.getElementById("fog-density");
   const fogValue = document.getElementById("fog-density-value");
   fogInput.addEventListener("input", () => {
-    const v = parseFloat(fogInput.value);
-    view.scene.fog.density = v / 1000;
-    fogValue.textContent = v.toFixed(2);
-    view.notifyChange(view.camera3D);
+    const coefficient = parseFloat(fogInput.value);
+    setFogDensityCoefficient(coefficient);
+    fogValue.textContent = coefficient.toFixed(2);
   });
 }
 
@@ -369,9 +458,31 @@ function syncRestoredControls() {
   }
 }
 
-export function initUi(view, { setSunDate, setLightingMode, setShadowsEnabled, refreshTextures, tilesLayer }) {
+export function initUi(view, {
+  setSunDate,
+  setLightingMode,
+  setSimpleSunDirection,
+  setSunDirectionMode,
+  setAdvancedSunDirection,
+  setDirectionalIntensity,
+  setAdvancedLightingParameters,
+  setFogDensityCoefficient,
+  setShadowsEnabled,
+  refreshTextures,
+  tilesLayer,
+}) {
   initLayerPanel(view, refreshTextures);
-  initEnvPanel(view, { setSunDate, setLightingMode, setShadowsEnabled });
+  initEnvPanel(view, {
+    setSunDate,
+    setLightingMode,
+    setSimpleSunDirection,
+    setSunDirectionMode,
+    setAdvancedSunDirection,
+    setDirectionalIntensity,
+    setAdvancedLightingParameters,
+    setFogDensityCoefficient,
+    setShadowsEnabled,
+  });
   initSettingsPanel(view, tilesLayer);
   initTogglePanel("gpx-toggle", "gpx-panel");
   initGpsCamera(view, tilesLayer);

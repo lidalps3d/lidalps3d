@@ -1,10 +1,15 @@
 import * as itowns from "itowns";
 import * as THREE from "three";
-import { setTerrainLightingEnabled, setTerrainLightingMode } from "./layers.js";
+import {
+  setTerrainDirectionalIntensity,
+  setTerrainLightingEnabled,
+  setTerrainLightingParameters,
+} from "./layers.js";
 import { sunDirectionAt } from "./sun.js";
 import { setSunDirection } from "./sunLighting.js";
 
 export const DEFAULT_FOG_DENSITY_PER_KM = 0.05;
+export const MAX_FOG_DENSITY_PER_KM = 0.5;
 
 const SKY_NIGHT = { zenith: [3, 8, 25], horizon: [10, 20, 55] };
 const SKY_SUNSET = { zenith: [40, 55, 140], horizon: [255, 120, 30] };
@@ -38,12 +43,31 @@ function skyStops(sunUp) {
 }
 
 const _sunDir = new THREE.Vector3(0.5, -0.8, 1.0).normalize();
-const RELIEF_SUN_DIR = new THREE.Vector3(0.55, -0.35, 0.85).normalize();
 const _fwd = new THREE.Vector3();
+const _shadowRight = new THREE.Vector3(1, 0, 0);
+const _shadowUp = new THREE.Vector3(0, 0, 1);
+const _shadowTarget = new THREE.Vector3();
 const SHADOW_DIST = 16000;
-const SHADOW_GROUND_Z = 1500;
+export const SHADOW_GROUND_Z = 1500;
 const SHADOW_LOOK_MAX = 14000;
+const SHADOW_EXTENT = 15000;
+const SHADOW_MAP_SIZE = 2048;
+export const SHADOW_TEXEL_SIZE = (2 * SHADOW_EXTENT) / SHADOW_MAP_SIZE;
 let _enabled = true;
+
+export function snapShadowTargetToTexelGrid(target, right, up, texelSize) {
+  const rightCoordinate = target.dot(right);
+  const upCoordinate = target.dot(up);
+  target.addScaledVector(
+    right,
+    Math.round(rightCoordinate / texelSize) * texelSize - rightCoordinate,
+  );
+  target.addScaledVector(
+    up,
+    Math.round(upCoordinate / texelSize) * texelSize - upCoordinate,
+  );
+  return target;
+}
 
 export function getSunDir() {
   return _sunDir;
@@ -58,19 +82,23 @@ export function initEnvironment(view) {
   let lightingMode = "relief";
   let sunDate = new Date();
   let shadowsEnabled = true;
+  let sunDirectionMode = "solar";
+  let manualAzimuth = 315;
+  let manualElevation = 35;
 
   const ambient = new THREE.AmbientLight(0xffffff, 0.4);
   scene.add(ambient);
 
   const sun = new THREE.DirectionalLight(0xfff4e0, 1.2);
   sun.castShadow = false;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -10000;
-  sun.shadow.camera.right = 10000;
-  sun.shadow.camera.top = 10000;
-  sun.shadow.camera.bottom = -10000;
+  sun.shadow.mapSize.set(SHADOW_MAP_SIZE, SHADOW_MAP_SIZE);
+  sun.shadow.camera.left = -SHADOW_EXTENT;
+  sun.shadow.camera.right = SHADOW_EXTENT;
+  sun.shadow.camera.top = SHADOW_EXTENT;
+  sun.shadow.camera.bottom = -SHADOW_EXTENT;
   sun.shadow.camera.near = SHADOW_DIST - 8000;
   sun.shadow.camera.far = SHADOW_DIST + 8000;
+  sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.001;
   sun.shadow.radius = 2;
   scene.add(sun);
@@ -136,12 +164,20 @@ export function initEnvironment(view) {
     dist = Math.min(Math.max(dist, 0), SHADOW_LOOK_MAX);
     const fx = cam.x + _fwd.x * dist;
     const fy = cam.y + _fwd.y * dist;
-    sun.position.set(
-      fx + _sunDir.x * SHADOW_DIST,
-      fy + _sunDir.y * SHADOW_DIST,
-      SHADOW_GROUND_Z + _sunDir.z * SHADOW_DIST,
+    if (_sunDir.x * _sunDir.x + _sunDir.y * _sunDir.y > 1e-10) {
+      _shadowRight.set(-_sunDir.y, _sunDir.x, 0).normalize();
+    }
+    _shadowUp.crossVectors(_sunDir, _shadowRight).normalize();
+    sun.shadow.camera.up.copy(_shadowUp);
+    _shadowTarget.set(fx, fy, SHADOW_GROUND_Z);
+    snapShadowTargetToTexelGrid(
+      _shadowTarget,
+      _shadowRight,
+      _shadowUp,
+      SHADOW_TEXEL_SIZE,
     );
-    sun.target.position.set(fx, fy, SHADOW_GROUND_Z);
+    sun.target.position.copy(_shadowTarget);
+    sun.position.copy(_shadowTarget).addScaledVector(_sunDir, SHADOW_DIST);
     sun.target.updateMatrixWorld();
     sun.updateMatrixWorld();
     skySphere.updateMatrixWorld();
@@ -149,9 +185,8 @@ export function initEnvironment(view) {
     sunGlow.updateMatrixWorld();
   });
 
-  function applySunDate(date) {
-    const old = sunDirectionAt(date);
-    _sunDir.set(old.x, -old.z, old.y).normalize();
+  function applySunDirection(direction) {
+    _sunDir.copy(direction).normalize();
     setSunDirection(_sunDir);
 
     sun.intensity = Math.max(0, _sunDir.z) * 1.2;
@@ -164,9 +199,25 @@ export function initEnvironment(view) {
     view.notifyChange(view.camera3D);
   }
 
+  function applySunDate(date) {
+    const sunDirection = sunDirectionAt(date);
+    applySunDirection(new THREE.Vector3(sunDirection.x, -sunDirection.z, sunDirection.y));
+  }
+
+  function applyManualSunDirection() {
+    const azimuth = THREE.MathUtils.degToRad(manualAzimuth);
+    const elevation = THREE.MathUtils.degToRad(manualElevation);
+    const horizontal = Math.cos(elevation);
+    applySunDirection(new THREE.Vector3(
+      Math.sin(azimuth) * horizontal,
+      Math.cos(azimuth) * horizontal,
+      Math.sin(elevation),
+    ));
+  }
+
   function setSunDate(date) {
     sunDate = date;
-    if (lightingMode === "sun") applySunDate(date);
+    if (lightingMode === "sun" && sunDirectionMode === "solar") applySunDate(date);
   }
 
   function setLightingMode(mode) {
@@ -174,16 +225,15 @@ export function initEnvironment(view) {
       throw new TypeError(`Unknown lighting mode: ${mode}`);
     }
     lightingMode = mode;
-    setTerrainLightingMode(mode);
 
     if (mode === "relief") {
-      _sunDir.copy(RELIEF_SUN_DIR);
-      setSunDirection(_sunDir);
       sun.intensity = 0.35;
-      ambient.intensity = 0.65;
+      ambient.intensity = 1.0;
       const c = drawSky(0.5);
       scene.fog.color.copy(c);
       scene.background.copy(c);
+    } else if (sunDirectionMode === "manual") {
+      applyManualSunDirection();
     } else {
       applySunDate(sunDate);
     }
@@ -191,7 +241,66 @@ export function initEnvironment(view) {
     view.notifyChange(view.camera3D);
   }
 
+  function setSimpleSunDirection(direction) {
+    if (direction !== "east" && direction !== "west") {
+      throw new TypeError(`Unknown simple sun direction: ${direction}`);
+    }
+    const eastWest = direction === "east" ? 1 : -1;
+    _sunDir.set(eastWest, 0, 1).normalize();
+    setSunDirection(_sunDir);
+    if (lightingMode === "relief") view.notifyChange(view.camera3D);
+  }
+
+  function setSunDirectionMode(mode) {
+    if (mode !== "solar" && mode !== "manual") {
+      throw new TypeError(`Unknown sun direction mode: ${mode}`);
+    }
+    sunDirectionMode = mode;
+    if (lightingMode !== "sun") return;
+    if (mode === "manual") {
+      applyManualSunDirection();
+    } else {
+      setTerrainDirectionalIntensity(1);
+      applySunDate(sunDate);
+    }
+  }
+
+  function setAdvancedSunDirection(azimuth, elevation) {
+    if (!Number.isFinite(azimuth) || azimuth < 0 || azimuth > 360) {
+      throw new RangeError(`Sun azimuth must be between 0 and 360 degrees: ${azimuth}`);
+    }
+    if (!Number.isFinite(elevation) || elevation < 0 || elevation > 90) {
+      throw new RangeError(`Sun elevation must be between 0 and 90 degrees: ${elevation}`);
+    }
+    manualAzimuth = azimuth;
+    manualElevation = elevation;
+    if (lightingMode === "sun" && sunDirectionMode === "manual") applyManualSunDirection();
+  }
+
+  function setDirectionalIntensity(coefficient) {
+    setTerrainDirectionalIntensity(coefficient);
+    view.notifyChange(view.camera3D);
+  }
+
   let savedFogDensity = scene.fog.density;
+
+  function setFogDensityCoefficient(coefficient) {
+    if (!Number.isFinite(coefficient) || coefficient < 0 || coefficient > 1) {
+      throw new RangeError(`Fog density coefficient must be between 0 and 1: ${coefficient}`);
+    }
+    const density = coefficient * MAX_FOG_DENSITY_PER_KM / 1000;
+    if (_enabled) {
+      scene.fog.density = density;
+    } else {
+      savedFogDensity = density;
+    }
+    view.notifyChange(view.camera3D);
+  }
+
+  function setAdvancedLightingParameters(ambientCoefficient, fillLightCoefficient) {
+    setTerrainLightingParameters(ambientCoefficient, fillLightCoefficient);
+    view.notifyChange(view.camera3D);
+  }
 
   function setEnabled(on) {
     _enabled = on;
@@ -228,7 +337,18 @@ export function initEnvironment(view) {
   }
 
   setLightingMode("relief");
-  return { setSunDate, setLightingMode, setEnabled, setShadowsEnabled };
+  return {
+    setSunDate,
+    setLightingMode,
+    setSimpleSunDirection,
+    setSunDirectionMode,
+    setAdvancedSunDirection,
+    setDirectionalIntensity,
+    setAdvancedLightingParameters,
+    setFogDensityCoefficient,
+    setEnabled,
+    setShadowsEnabled,
+  };
 }
 
 export class TileLightingLayer extends itowns.Layer {

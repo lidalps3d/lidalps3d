@@ -292,6 +292,23 @@
       cursor: pointer;
     }
 
+    .env-direction-options {
+      grid-column: 1 / -1;
+      display: flex;
+      gap: 12px;
+    }
+
+    .env-full-row {
+      grid-column: 1 / -1;
+    }
+
+    .env-direction-options label {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+    }
+
     .env-control-group {
       display: contents;
     }
@@ -711,25 +728,62 @@
             <label><input type="radio" name="lighting-mode" value="sun" /> Avancée</label>
           </div>
         </div>
-        <div id="sun-controls" class="env-control-group" hidden>
-          <label for="sun-date">Date</label>
-          <input type="date" id="sun-date" />
-          <span></span>
-          <label for="sun-time">Heure</label>
-          <input type="range" id="sun-time" min="0" max="1439" step="1" value="720" />
-          <span id="sun-time-value">12:00</span>
+        <div id="simple-light-controls" class="env-control-group">
+          <strong class="env-full-row">Soleil</strong>
+          <div class="env-direction-options" role="radiogroup" aria-label="Direction du soleil artificiel">
+            <label><input type="radio" name="simple-sun-direction" value="east" /> Est</label>
+            <label><input type="radio" name="simple-sun-direction" value="west" checked /> Ouest</label>
+          </div>
+          <div id="directional-intensity-controls" class="env-control-group">
+            <label for="directional-light-intensity">Intensité</label>
+            <input type="range" id="directional-light-intensity" min="0" max="1" step="0.05" value="0.75" />
+            <span id="directional-light-intensity-value">0.75</span>
+          </div>
         </div>
-        <div id="shadow-controls" class="env-control-group" hidden>
-          <label for="shadows-enabled">Ombres</label>
-          <input type="checkbox" id="shadows-enabled" checked />
-          <span></span>
+        <div id="advanced-light-controls" class="env-control-group" hidden>
+          <strong class="env-full-row">Soleil</strong>
+          <div class="env-direction-options" role="radiogroup" aria-label="Source de direction avancée">
+            <label><input type="radio" name="advanced-sun-source" value="solar" checked /> Date / heure</label>
+            <label><input type="radio" name="advanced-sun-source" value="manual" /> Manuelle</label>
+          </div>
+          <div id="sun-controls" class="env-control-group">
+            <label for="sun-date">Date</label>
+            <input type="date" id="sun-date" />
+            <span></span>
+            <label for="sun-time">Heure</label>
+            <input type="range" id="sun-time" min="0" max="1439" step="1" value="720" />
+            <span id="sun-time-value">12:00</span>
+          </div>
+          <div id="manual-sun-controls" class="env-control-group" hidden>
+            <label for="sun-azimuth">Azimut</label>
+            <input type="range" id="sun-azimuth" min="0" max="360" step="1" value="315" />
+            <span id="sun-azimuth-value">315°</span>
+            <label for="sun-elevation">Élévation</label>
+            <input type="range" id="sun-elevation" min="0" max="90" step="1" value="35" />
+            <span id="sun-elevation-value">35°</span>
+            <div id="advanced-directional-intensity-slot" class="env-control-group"></div>
+          </div>
         </div>
-        <label for="shadowLift">Eclaircir</label>
-        <input type="range" id="shadowLift" min="0.5" max="2" step="0.05" value="1.2" />
-        <span id="shadowLift-value">1.20</span>
-        <label for="fog-density">Brume</label>
-        <input type="range" id="fog-density" min="0" max="0.5" step="0.01" value="0.05" />
-        <span id="fog-density-value">0.05</span>
+        <div id="modifier-controls" class="env-control-group">
+          <strong class="env-full-row">Modificateurs</strong>
+          <div id="advanced-modifier-controls" class="env-control-group" hidden>
+            <label for="ambient-intensity">Réflexion du ciel</label>
+            <input type="range" id="ambient-intensity" min="0" max="1" step="0.05" value="0.25" />
+            <span id="ambient-intensity-value">0.25</span>
+            <label for="opposing-fill">Remplissage opposé</label>
+            <input type="range" id="opposing-fill" min="0" max="1" step="0.05" value="0.25" />
+            <span id="opposing-fill-value">0.25</span>
+            <label for="shadows-enabled">Ombres</label>
+            <input type="checkbox" id="shadows-enabled" checked />
+            <span></span>
+          </div>
+          <label for="shadowLift">Eclaircir</label>
+          <input type="range" id="shadowLift" min="0" max="1" step="0.05" value="0.20" />
+          <span id="shadowLift-value">0.20</span>
+          <label for="fog-density">Brume</label>
+          <input type="range" id="fog-density" min="0" max="1" step="0.05" value="0.10" />
+          <span id="fog-density-value">0.10</span>
+        </div>
       </div>
     </div>
     <div class="tool">

@@ -165,7 +165,17 @@ view.getPickingPositionFromDepth = (mouseCoords, target = new THREE.Vector3()) =
   };
 }
 
-const { setSunDate, setLightingMode, setShadowsEnabled } = initEnvironment(view);
+const {
+  setSunDate,
+  setLightingMode,
+  setSimpleSunDirection,
+  setSunDirectionMode,
+  setAdvancedSunDirection,
+  setDirectionalIntensity,
+  setAdvancedLightingParameters,
+  setFogDensityCoefficient,
+  setShadowsEnabled,
+} = initEnvironment(view);
 const { refreshTextures } = installWmtsDraping(view, tilesLayer);
 installGpxOverlay(view, tilesLayer);
 
@@ -197,7 +207,19 @@ tilesLayer.tilesRenderer.addEventListener("tiles-load-end", () => {
 initBuildings(view);
 initPoi(view, tilesLayer);
 
-initUi(view, { setSunDate, setLightingMode, setShadowsEnabled, refreshTextures, tilesLayer });
+initUi(view, {
+  setSunDate,
+  setLightingMode,
+  setSimpleSunDirection,
+  setSunDirectionMode,
+  setAdvancedSunDirection,
+  setDirectionalIntensity,
+  setAdvancedLightingParameters,
+  setFogDensityCoefficient,
+  setShadowsEnabled,
+  refreshTextures,
+  tilesLayer,
+});
 
 // Debug helper: jump to wherever the tileset actually is, whatever the placement.
 window.frameTileset = () => {
