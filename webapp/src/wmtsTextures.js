@@ -6,11 +6,16 @@ import { effectiveTile, tileUrl } from "./wmts.js";
 
 const CACHE_MAX = IS_MOBILE ? 200 : 800;
 const FETCH_TIMEOUT_MS = 10_000;
+export const MAX_CONCURRENT_TILE_REQUESTS = 8;
+const MIN_TILE_REQUEST_INTERVAL_MS = 50;
 const PLACEHOLDER_MAX_LEVELS = 6;
+const TILE_RETRY_BASE_MS = 1000;
+const TILE_RETRY_MAX_MS = 60_000;
 const SENTINEL_MOSAIC_URL = "https://planetarycomputer.microsoft.com/api/data/v1/mosaic/register";
 const SENTINEL_STAC_SEARCH_URL = "https://planetarycomputer.microsoft.com/api/stac/v1/search";
 const SENTINEL_MOSAIC_MAX_AGE_MS = 6 * 60 * 60 * 1000;
-const SENTINEL_DATA_MAX_AGE_MS = 15 * 24 * 60 * 60 * 1000;
+export const SENTINEL_DATA_MAX_AGE_MS = 15 * 24 * 60 * 60 * 1000;
+export const SENTINEL_MAX_CLOUD_COVER = 20;
 const SENTINEL_DATE_CACHE_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 const SENTINEL_BBOX = [4, 42, 16, 48];
 const SENTINEL_DATE_CACHE_MAX = 500;
@@ -22,6 +27,89 @@ let sentinelMosaicCreatedAt = 0;
 const cache = new Map();
 const sentinelDateCache = new Map();
 const textures = new Set();
+const pendingTileRequests = [];
+const activeTileRequests = new Set();
+let nextTileRequestAt = 0;
+let tileRequestTimer = null;
+
+function retryDelay(response, request) {
+  request.retryDelayMs = Math.min(
+    request.retryDelayMs ? request.retryDelayMs * 2 : TILE_RETRY_BASE_MS,
+    TILE_RETRY_MAX_MS,
+  );
+  let serverDelay = 0;
+  const retryAfter = response.headers?.get("Retry-After");
+  if (retryAfter) {
+    const seconds = Number(retryAfter);
+    if (Number.isFinite(seconds)) serverDelay = Math.max(0, seconds * 1000);
+    const date = Date.parse(retryAfter);
+    if (!Number.isFinite(seconds) && Number.isFinite(date)) {
+      serverDelay = Math.max(0, date - Date.now());
+    }
+  }
+  return Math.max(request.retryDelayMs, serverDelay);
+}
+
+function scheduleTilePump(delay) {
+  if (tileRequestTimer !== null) return;
+  tileRequestTimer = setTimeout(() => {
+    tileRequestTimer = null;
+    pumpTileRequests();
+  }, delay);
+}
+
+function pumpTileRequests() {
+  while (activeTileRequests.size < MAX_CONCURRENT_TILE_REQUESTS && pendingTileRequests.length) {
+    const request = pendingTileRequests.shift();
+    if (request.generation !== sourceGeneration) {
+      request.reject(new DOMException("Map source changed before tile request started", "AbortError"));
+      continue;
+    }
+
+    const wait = nextTileRequestAt - Date.now();
+    if (wait > 0) {
+      pendingTileRequests.unshift(request);
+      scheduleTilePump(wait);
+      return;
+    }
+
+    activeTileRequests.add(request);
+    nextTileRequestAt = Date.now() + MIN_TILE_REQUEST_INTERVAL_MS;
+    fetch(request.url, {
+      signal: AbortSignal.any([request.controller.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]),
+    })
+      .then(async (res) => {
+        if (res.status === 429) {
+          nextTileRequestAt = Math.max(nextTileRequestAt, Date.now() + retryDelay(res, request));
+          pendingTileRequests.push(request);
+          return null;
+        }
+        if (!res.ok) throw new Error(`Failed to load tile: ${request.url} (${res.status})`);
+        return createImageBitmap(await res.blob(), { imageOrientation: "flipY" });
+      })
+      .then((bitmap) => {
+        if (bitmap) request.resolve(bitmap);
+      }, request.reject)
+      .finally(() => {
+        activeTileRequests.delete(request);
+        pumpTileRequests();
+      });
+  }
+}
+
+function fetchTile(url, generation) {
+  return new Promise((resolve, reject) => {
+    pendingTileRequests.push({
+      url,
+      generation,
+      controller: new AbortController(),
+      retryDelayMs: 0,
+      resolve,
+      reject,
+    });
+    pumpTileRequests();
+  });
+}
 
 function buildTexture(bitmap) {
   const texture = new THREE.Texture(bitmap);
@@ -34,9 +122,7 @@ function buildTexture(bitmap) {
 }
 
 async function load(entry, url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  if (!res.ok) throw new Error(`Failed to load tile: ${url} (${res.status})`);
-  entry.bitmap = await createImageBitmap(await res.blob(), { imageOrientation: "flipY" });
+  entry.bitmap = await fetchTile(url, entry.generation);
   entry.texture = buildTexture(entry.bitmap);
   textures.add(entry.texture);
   if (!entry.cached || entry.generation !== sourceGeneration) {
@@ -85,6 +171,7 @@ function latestSentinelSearch(now, spatialFilter = { bbox: SENTINEL_BBOX }) {
     collections: ["sentinel-2-l2a"],
     ...spatialFilter,
     datetime: `${from.toISOString()}/${now.toISOString()}`,
+    query: { "eo:cloud_cover": { lte: SENTINEL_MAX_CLOUD_COVER } },
     sortby: [{ field: "properties.datetime", direction: "desc" }],
   };
 }
@@ -163,6 +250,12 @@ function latestSentinelMosaicId() {
 export function setMapSource(sourceKey) {
   currentSource = sourceKey;
   sourceGeneration++;
+  for (const request of pendingTileRequests.splice(0)) {
+    request.reject(new DOMException("Map source changed before tile request started", "AbortError"));
+  }
+  for (const request of activeTileRequests) {
+    request.controller.abort();
+  }
   for (const texture of textures) retireTexture(texture);
   textures.clear();
   cache.clear();

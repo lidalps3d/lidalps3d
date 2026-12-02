@@ -23,7 +23,7 @@ const SEARCH_DEBOUNCE_MS = 400;
 const SEARCH_MIN_CHARS = 3;
 const SEARCH_RANGE = 3000;
 const SEARCH_PITCH = Math.PI / 4;
-const DEFAULT_SHADOW_LIFT = 1.2;
+const DEFAULT_SHADOW_LIFT_COEFFICIENT = 0.2;
 const _sentinelCenterPosition = new THREE.Vector3();
 
 function formatSentinelDate(date) {
@@ -73,10 +73,10 @@ function initLayerPanel(view, refreshTextures) {
   const configureShadowLift = (sourceKey) => {
     const enabled = sourceKey === "ortho";
     shadowLiftInput.disabled = !enabled;
-    const value = enabled ? DEFAULT_SHADOW_LIFT : 1;
+    const value = enabled ? DEFAULT_SHADOW_LIFT_COEFFICIENT : 0;
     shadowLiftInput.value = String(value);
     shadowLiftValue.textContent = value.toFixed(2);
-    setShadowLift(value);
+    setShadowLift(1 + value);
   };
   sentinelInput.disabled = true;
   sentinelStatus.textContent = "— vérification";
@@ -116,7 +116,7 @@ function initLayerPanel(view, refreshTextures) {
     }
 
     sentinelInput.disabled = false;
-    sentinelStatus.textContent = `— ${formatSentinelDate(date)}`;
+    sentinelStatus.textContent = "— image disponible";
     if (restoreSentinel) {
       sentinelInput.checked = true;
       sentinelDateDisplay.classList.remove("hidden");

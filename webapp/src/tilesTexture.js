@@ -28,8 +28,24 @@ const meshes = new Map();
 let slopeLayerEnabled = false;
 let slopeLayerGeneration = 0;
 let sentinelFailureGeneration = -1;
+let imageFailureGeneration = -1;
+const imageFailures = new Set();
 
 const _vertex = new THREE.Vector3();
+const _cameraDistanceSphere = new THREE.Sphere();
+
+function distanceToMesh(mesh, cameraPosition) {
+  const geometry = mesh.geometry;
+  if (!geometry.boundingSphere) geometry.computeBoundingSphere();
+
+  mesh.updateWorldMatrix(true, false);
+  _cameraDistanceSphere.copy(geometry.boundingSphere).applyMatrix4(mesh.matrixWorld);
+  const surfaceDistance = Math.max(
+    0,
+    cameraPosition.distanceTo(_cameraDistanceSphere.center) - _cameraDistanceSphere.radius,
+  );
+  return surfaceDistance * surfaceDistance;
+}
 
 function bakeUVs(mesh, key) {
   const { x0, y0, s } = mercBounds(key.z, key.x, key.y);
@@ -58,7 +74,7 @@ function slopeUvTransform(tileKey, slopeKey) {
   );
 }
 
-function applyTexture(mesh, key, texture, slopeTexture = null, slopeKey = null, sentinelNoData = false) {
+function applyTexture(mesh, key, texture, slopeTexture = null, slopeKey = null, sentinelStyle = false) {
   const tag = key && `${key.z}/${key.x}/${key.y}`;
   if (tag && mesh.userData.uvKey !== tag) {
     bakeUVs(mesh, key);
@@ -67,7 +83,7 @@ function applyTexture(mesh, key, texture, slopeTexture = null, slopeKey = null, 
   const slopeUv = slopeTexture ? slopeUvTransform(key, slopeKey) : undefined;
   replaceMeshMaterial(
     mesh,
-    buildVerticalDiffuseMaterial(texture, slopeTexture, 0.5, slopeUv, sentinelNoData && Boolean(texture)),
+    buildVerticalDiffuseMaterial(texture, slopeTexture, 0.5, slopeUv, sentinelStyle && Boolean(texture)),
   );
 }
 
@@ -108,46 +124,91 @@ async function drapeMesh(mesh, tileKey) {
   const generation = currentMapSourceGeneration();
   const slopesEnabled = slopeLayerEnabled;
   const slopesGeneration = slopeLayerGeneration;
+  const drapeTag = `${sourceKey}:${generation}:${slopesEnabled}:${slopesGeneration}`;
+  if (mesh.userData.wmtsDrapeTag === drapeTag) return;
+
   const source = sourceKey === "sentinel"
     ? sentinelTexture(tileKey.x, tileKey.y, tileKey.z)
     : wmtsTexture(tileKey.x, tileKey.y, tileKey.z, sourceKey);
+  const placeholder = sourceKey === "sentinel"
+    ? null
+    : peekWmtsTexture(tileKey.x, tileKey.y, tileKey.z, sourceKey);
+  if (placeholder && mesh.parent) {
+    applyTexture(mesh, placeholder.key, placeholder.texture);
+  }
   const slopeSource = slopesEnabled ? wmtsTexture(tileKey.x, tileKey.y, tileKey.z, "slopes") : null;
   const texturePromise = source.texture.catch((err) => {
+    if (currentMapSource() !== sourceKey || currentMapSourceGeneration() !== generation) return null;
     if (sourceKey === "sentinel") {
       if (sentinelFailureGeneration !== generation) {
         console.warn("Sentinel imagery unavailable; showing terrain without imagery.", err);
         sentinelFailureGeneration = generation;
       }
     } else {
-      console.warn(`${sourceKey} imagery unavailable; showing terrain without imagery.`, err);
+      if (imageFailureGeneration !== generation) {
+        imageFailures.clear();
+        imageFailureGeneration = generation;
+      }
+      const failureKey = `${sourceKey}:${source.key.z}/${source.key.x}/${source.key.y}`;
+      if (!imageFailures.has(failureKey)) {
+        console.warn(`${sourceKey} imagery unavailable; showing terrain without imagery.`, err);
+        imageFailures.add(failureKey);
+      }
     }
     return null;
   });
   const slopeTexturePromise = slopeSource?.texture.catch((err) => {
+    if (currentMapSource() !== sourceKey || currentMapSourceGeneration() !== generation) return null;
     console.warn("Slope WMTS draping failed", err);
     return null;
   }) ?? Promise.resolve(null);
   const [texture, slopeTexture] = await Promise.all([texturePromise, slopeTexturePromise]);
   if (
+    meshes.has(mesh) &&
     mesh.parent &&
     currentMapSource() === sourceKey &&
     currentMapSourceGeneration() === generation &&
     slopeLayerEnabled === slopesEnabled &&
     slopeLayerGeneration === slopesGeneration
   ) {
+    if (!texture && !slopeTexture) {
+      if (!placeholder) applyTexture(mesh, source.key, null, null, null, sourceKey === "sentinel");
+      mesh.userData.wmtsDrapeTag = drapeTag;
+      return;
+    }
     applyTexture(mesh, source.key, texture, slopeTexture, slopeSource?.key, sourceKey === "sentinel");
+    mesh.userData.wmtsDrapeTag = drapeTag;
   }
 }
 
 /**
- * Drapes map imagery over every mesh an OGC3DTilesLayer loads. Returns
- * refreshTextures() to re-drape the loaded tiles after setMapSource() switches
- * which layer is served.
+ * Drapes map imagery over visible tiles. Returns refreshTextures() to re-drape
+ * them after setMapSource() switches which layer is served.
  */
 export function installWmtsDraping(view, tilesLayer) {
+  const tilesRenderer = tilesLayer.tilesRenderer;
   const redraw = () => view.notifyChange(view.camera3D);
+  const drapeAndRedraw = (mesh, tileKey) => drapeMesh(mesh, tileKey).then(() => redraw());
+  const isTileVisible = (tile) => !tilesRenderer.visibleTiles || tilesRenderer.visibleTiles.has(tile);
+  const updateTileMeshes = (scene, tile, visible) => {
+    const tileKey = tileKeyFromUrl(tile.content?.uri ?? "");
+    if (!tileKey) return [];
 
-  tilesLayer.tilesRenderer.registerPlugin(meshPrepPlugin);
+    const pending = [];
+    scene.traverse((o) => {
+      if (!o.isMesh) return;
+      if (!visible) {
+        meshes.delete(o);
+        return;
+      }
+
+      meshes.set(o, tileKey);
+      pending.push(drapeAndRedraw(o, tileKey));
+    });
+    return pending;
+  };
+
+  tilesRenderer.registerPlugin(meshPrepPlugin);
 
   tilesLayer.addEventListener("load-model", (e) => {
     const tileKey = tileKeyFromUrl(e.tile.content?.uri ?? "");
@@ -156,17 +217,27 @@ export function installWmtsDraping(view, tilesLayer) {
       return;
     }
 
+    const visible = isTileVisible(e.tile);
     const loaded = [];
     e.scene.traverse((o) => {
       if (o.isMesh) {
         o.frustumCulled = false;
         o.castShadow = true;
         o.receiveShadow = true;
-        meshes.set(o, tileKey);
-        loaded.push(o);
+        if (visible) {
+          meshes.set(o, tileKey);
+          loaded.push(o);
+        }
       }
     });
-    Promise.all(loaded.map((mesh) => drapeMesh(mesh, tileKey))).then(redraw).catch((err) => {
+    Promise.all(loaded.map((mesh) => drapeAndRedraw(mesh, tileKey))).catch((err) => {
+      console.warn("wmts draping failed", err);
+    });
+  });
+
+  tilesRenderer.addEventListener("tile-visibility-change", (e) => {
+    const pending = updateTileMeshes(e.scene, e.tile, e.visible);
+    Promise.all(pending).catch((err) => {
       console.warn("wmts draping failed", err);
     });
   });
@@ -180,7 +251,14 @@ export function installWmtsDraping(view, tilesLayer) {
 
   return {
     async refreshTextures() {
-      await Promise.all([...meshes].map(([mesh, tileKey]) => drapeMesh(mesh, tileKey)));
+      const cameraPosition = view.camera3D.position;
+      const orderedMeshes = [...meshes].map(([mesh, tileKey], index) => ({
+        mesh,
+        tileKey,
+        index,
+        distance: distanceToMesh(mesh, cameraPosition),
+      })).sort((a, b) => a.distance - b.distance || a.index - b.index);
+      await Promise.all(orderedMeshes.map(({ mesh, tileKey }) => drapeAndRedraw(mesh, tileKey)));
       redraw();
     },
   };

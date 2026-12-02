@@ -88,15 +88,12 @@ export function getShadowLift() {
   return currentBrightness;
 }
 
-// Below this slope from vertical, the "no texture" mode (buildVerticalDiffuseMaterial(null)) paints snow.
-const SNOW_MAX_SLOPE_DEG = 55;
-
 export function buildVerticalDiffuseMaterial(
   texture,
   slopeTexture = null,
   slopeOpacity = 0.5,
   slopeUvTransform = new THREE.Vector4(1, 1, 0, 0),
-  sentinelNoData = false,
+  sentinelStyle = false,
 ) {
   for (const mapTexture of [texture, slopeTexture]) {
     if (!mapTexture) continue;
@@ -107,7 +104,10 @@ export function buildVerticalDiffuseMaterial(
     defines: {
       ...(texture ? {} : { NO_TEXTURE: 1 }),
       ...(slopeTexture ? { SLOPE_OVERLAY: 1 } : {}),
-      ...(sentinelNoData ? { SENTINEL_NODATA: 1 } : {}),
+      ...(sentinelStyle ? {
+        SENTINEL_NODATA: 1,
+        SENTINEL_HIGHLIGHT_OPTIMIZED: 1,
+      } : {}),
     },
     uniforms: {
       ...THREE.UniformsLib.fog,
@@ -178,6 +178,11 @@ export function buildVerticalDiffuseMaterial(
         vec4 c = texture2D(map, vUv);
         #ifdef SENTINEL_NODATA
         if (c.a < 0.001) c = bareTerrain;
+        #endif
+        #ifdef SENTINEL_HIGHLIGHT_OPTIMIZED
+        if (c.a >= 0.001) {
+          c.rgb = pow(max(c.rgb * 0.6, vec3(0.0)), vec3(1.0 / 3.0));
+        }
         #endif
         #endif
         #ifdef SLOPE_OVERLAY
