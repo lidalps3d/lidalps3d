@@ -19,19 +19,28 @@ export function parseGpx(text) {
   if (!groups.length) groups.push(...doc.querySelectorAll("rte"));
   if (!groups.length) groups.push(doc.documentElement);
   return groups
-    .map((g) => [...g.querySelectorAll("trkpt, rtept, wpt")].map((pt) => ({
-      lon: parseFloat(pt.getAttribute("lon")),
-      lat: parseFloat(pt.getAttribute("lat")),
-      ele: parseFloat(pt.querySelector("ele")?.textContent ?? "0") || 0,
-    })).filter((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat)))
+    .map((g) => [...g.querySelectorAll("trkpt, rtept, wpt")].map((pt) => {
+      const elevation = Number.parseFloat(pt.querySelector("ele")?.textContent ?? "");
+      const hasElevation = Number.isFinite(elevation);
+      return {
+        lon: Number.parseFloat(pt.getAttribute("lon")),
+        lat: Number.parseFloat(pt.getAttribute("lat")),
+        ele: hasElevation ? elevation : 0,
+        hasElevation,
+      };
+    }).filter((p) => Number.isFinite(p.lon) && Number.isFinite(p.lat)))
     .filter((seg) => seg.length > 1);
 }
 
 function toTrack(seg) {
-  return seg.map(({ lon, lat, ele }) => {
+  return seg.map(({ lon, lat, ele, hasElevation }) => {
     const merc = wgs84ToWebMercator.forward([lon, lat]);
     const [x, y] = mercToLocal(merc);
-    return { merc, pos: new THREE.Vector3(x, y, ele) };
+    return {
+      merc,
+      elevation: hasElevation ? ele : null,
+      pos: new THREE.Vector3(x, y, ele),
+    };
   });
 }
 
@@ -64,6 +73,11 @@ export function initGpsCamera(view, tilesLayer) {
   let travelled = 0;
   let playing = false;
   let lastT = 0;
+  let overlayTraces = [];
+
+  function updateOverlayTrace() {
+    return setActiveTraces(overlayTraces, { followTerrain: followGroundInput.checked });
+  }
 
   const sampleAt = (d) => pointAt(path, dist, d);
 
@@ -140,16 +154,21 @@ export function initGpsCamera(view, tilesLayer) {
   function load(text) {
     let segs;
     try {
-      segs = parseGpx(text).map(toTrack);
+      segs = parseGpx(text);
     } catch (e) {
       status.textContent = e.message;
       return;
     }
     if (!segs.length) { status.textContent = "Aucune trace dans ce GPX"; return; }
     setPlaying(false);
-    setActiveTraces(segs.map((s) => s.map((p) => p.merc)));
+    const tracks = segs.map(toTrack);
+    overlayTraces = tracks.map((track) => track.map((point) => [
+      ...point.merc,
+      point.elevation,
+    ]));
+    updateOverlayTrace();
 
-    path = segs.flatMap((s) => s.map((p) => p.pos));
+    path = tracks.flatMap((s) => s.map((p) => p.pos));
     dist = cumulativeDist(path);
     travelled = 0;
     aimed = false;
@@ -174,5 +193,8 @@ export function initGpsCamera(view, tilesLayer) {
   });
 
   playBtn.addEventListener("click", () => setPlaying(!playing));
-  followGroundInput.addEventListener("change", () => { if (!playing) place(travelled); });
+  followGroundInput.addEventListener("change", () => {
+    updateOverlayTrace();
+    if (!playing) place(travelled);
+  });
 }

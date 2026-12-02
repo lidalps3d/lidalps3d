@@ -2,7 +2,9 @@ import * as THREE from "three";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 globalThis.__API_BASE_URL__ = "";
-const { cumulativeDist, initGpsCamera, parseGpx, pointAt } = await import("../src/gpsCamera.js");
+vi.mock("../src/gpxOverlay.js", () => ({ setActiveTraces: vi.fn() }));
+const { setActiveTraces } = await import("../src/gpxOverlay.js");
+const { cumulativeDist, initGpsCamera, parseGpx, pointAt } = await import("../src/gpxCamera.js");
 
 const GPX = `<?xml version="1.0"?>
 <gpx version="1.1">
@@ -21,12 +23,12 @@ afterEach(() => {
 });
 
 describe("parseGpx", () => {
-  it("keeps segments of at least two points, with elevation defaulting to 0", () => {
+  it("keeps segments of at least two points and records which elevations are present", () => {
     const segs = parseGpx(GPX);
     expect(segs).toHaveLength(1);
     expect(segs[0]).toEqual([
-      { lat: 44.92, lon: 6.35, ele: 3000 },
-      { lat: 44.93, lon: 6.36, ele: 3100 },
+      { lat: 44.92, lon: 6.35, ele: 3000, hasElevation: true },
+      { lat: 44.93, lon: 6.36, ele: 3100, hasElevation: true },
     ]);
   });
 
@@ -35,7 +37,8 @@ describe("parseGpx", () => {
       <rtept lat="1" lon="2"/><rtept lat="3" lon="4"/>
     </rte></gpx>`);
     expect(segs[0].map((p) => p.ele)).toEqual([0, 0]);
-    expect(segs[0][1]).toEqual({ lat: 3, lon: 4, ele: 0 });
+    expect(segs[0].map((p) => p.hasElevation)).toEqual([false, false]);
+    expect(segs[0][1]).toEqual({ lat: 3, lon: 4, ele: 0, hasElevation: false });
   });
 
   it("rejects garbage", () => {
@@ -65,6 +68,7 @@ describe("pointAt", () => {
 
 describe("initGpsCamera", () => {
   it("keeps playback within iTowns' pitch range and leaves the camera free afterward", async () => {
+    setActiveTraces.mockClear();
     document.body.innerHTML = `
       <div id="gpx-panel">
         <span id="gpx-status"></span>
@@ -100,9 +104,21 @@ describe("initGpsCamera", () => {
     };
 
     await loadFile();
+    expect(setActiveTraces).toHaveBeenLastCalledWith(
+      expect.arrayContaining([expect.arrayContaining([
+        expect.arrayContaining([expect.any(Number), expect.any(Number), 3000]),
+        expect.arrayContaining([expect.any(Number), expect.any(Number), 3100]),
+      ])]),
+      { followTerrain: true },
+    );
     expect(controls.enabled).toBe(true);
     expect(camera3D.position.equals(position)).toBe(true);
     expect(camera3D.quaternion.equals(quaternion)).toBe(true);
+
+    const followGround = document.getElementById("gpx-follow-ground");
+    followGround.checked = false;
+    followGround.dispatchEvent(new Event("change"));
+    expect(setActiveTraces).toHaveBeenLastCalledWith(expect.any(Array), { followTerrain: false });
 
     document.getElementById("gpx-play").click();
     expect(controls.enabled).toBe(false);

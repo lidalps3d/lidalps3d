@@ -1,12 +1,6 @@
 import * as THREE from "three";
-import { Line2 } from "three/addons/lines/Line2.js";
-import { LineGeometry } from "three/addons/lines/LineGeometry.js";
-import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { mercToLocal } from "./workFrame.js";
 
-const SAMPLE_SPACING = 20;
-const MAX_SAMPLES = 20_000;
-const HEIGHT_SAMPLE_STRIDE = 3;
 const MAX_SAMPLES_PER_FRAME = 128;
 const SAMPLE_BUDGET_MS = 5;
 const ROUTE_CHUNK_SIZE = MAX_SAMPLES_PER_FRAME;
@@ -14,30 +8,25 @@ const TERRAIN_BUCKET_SIZE = 1_000;
 const MAX_BUCKETS_PER_MESH = 4_096;
 const RAY_START_Z = 10_000;
 const RAY_FAR = 20_000;
-const TERRAIN_LIFT = 3;
+export const RIBBON_HALF_WIDTH = 2;
+export const RIBBON_HALF_HEIGHT = 20;
+export const RIBBON_OPACITY = 0.5;
 const TERRAIN_REFRESH_DELAY_MS = 150;
 
 let activeTraces = [];
+let activeFollowTerrain = true;
 let redrawActiveTraces = () => Promise.resolve();
 
-function resampleTrace(trace) {
+function tracePoints(trace) {
   const points = [];
-  for (const [mx, my] of trace) {
+  const elevations = [];
+  for (const [mx, my, elevation] of trace) {
     if (!Number.isFinite(mx) || !Number.isFinite(my)) continue;
     const [x, y] = mercToLocal([mx, my]);
-    const point = new THREE.Vector3(x, y, 0);
-    if (!points.length || point.distanceToSquared(points[points.length - 1]) > 1e-4) {
-      points.push(point);
-    }
+    points.push(new THREE.Vector3(x, y, 0));
+    elevations.push(Number.isFinite(elevation) ? elevation : null);
   }
-  if (points.length < 2) return [];
-
-  const curve = new THREE.CatmullRomCurve3(points, false, "centripetal");
-  const divisions = Math.min(
-    MAX_SAMPLES,
-    Math.max(points.length * 2, Math.ceil(curve.getLength() / SAMPLE_SPACING)),
-  );
-  return curve.getPoints(divisions);
+  return points.length >= 2 ? { points, elevations } : null;
 }
 
 function fillMissingHeights(heights) {
@@ -59,26 +48,6 @@ function fillMissingHeights(heights) {
   return true;
 }
 
-function lineMaterial({ color, linewidth, opacity, depthTest }) {
-  return new LineMaterial({
-    color,
-    linewidth,
-    opacity,
-    transparent: true,
-    depthTest,
-    depthWrite: false,
-    toneMapped: false,
-  });
-}
-
-function addLine(group, geometry, material, renderOrder) {
-  const line = new Line2(geometry, material);
-  line.computeLineDistances();
-  line.renderOrder = renderOrder;
-  line.frustumCulled = false;
-  group.add(line);
-}
-
 function bucketKey(x, y) {
   return `${Math.floor(x / TERRAIN_BUCKET_SIZE)}:${Math.floor(y / TERRAIN_BUCKET_SIZE)}`;
 }
@@ -87,8 +56,13 @@ function boxContainsXY(box, x, y) {
   return x >= box.min.x && x <= box.max.x && y >= box.min.y && y <= box.max.y;
 }
 
-export function setActiveTraces(traces) {
+function addQuad(indices, a, b, c, d) {
+  indices.push(a, b, c, a, c, d);
+}
+
+export function setActiveTraces(traces, { followTerrain = true } = {}) {
   activeTraces = traces;
+  activeFollowTerrain = followTerrain;
   const update = redrawActiveTraces();
   update.catch((error) => console.warn("GPX terrain sampling failed", error));
   return update;
@@ -96,11 +70,14 @@ export function setActiveTraces(traces) {
 
 export function installGpxOverlay(view, tilesLayer) {
   const group = new THREE.Group();
-  const underlayMaterial = lineMaterial({
-    color: 0xf52e2e, linewidth: 4, opacity: 0.22, depthTest: false,
-  });
-  const visibleMaterial = lineMaterial({
-    color: 0xf52e2e, linewidth: 4, opacity: 0.95, depthTest: true,
+  const ribbonMaterial = new THREE.MeshBasicMaterial({
+    color: 0xff4b37,
+    transparent: true,
+    opacity: RIBBON_OPACITY,
+    depthTest: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    toneMapped: false,
   });
   const raycaster = new THREE.Raycaster();
   raycaster.far = RAY_FAR;
@@ -117,20 +94,10 @@ export function installGpxOverlay(view, tilesLayer) {
   let refreshTimer = null;
   const changedBuckets = new Set();
 
-  function updateResolution() {
-    const { clientWidth, clientHeight } = view.domElement;
-    const width = clientWidth || window.innerWidth;
-    const height = clientHeight || window.innerHeight;
-    underlayMaterial.resolution.set(width, height);
-    visibleMaterial.resolution.set(width, height);
-  }
-
-  function disposeRouteLines(route) {
-    for (const [chunkIndex, lines] of route.chunks) {
-      for (const line of lines) {
-        group.remove(line);
-        line.geometry.dispose();
-      }
+  function disposeRouteMeshes(route) {
+    for (const [chunkIndex, mesh] of route.chunks) {
+      group.remove(mesh);
+      mesh.geometry.dispose();
       route.chunks.delete(chunkIndex);
     }
   }
@@ -210,42 +177,87 @@ export function installGpxOverlay(view, tilesLayer) {
   }
 
   function disposeRouteChunk(route, chunkIndex) {
-    const lines = route.chunks.get(chunkIndex);
-    if (!lines) return;
-    for (const line of lines) {
-      group.remove(line);
-      line.geometry.dispose();
-    }
+    const mesh = route.chunks.get(chunkIndex);
+    if (!mesh) return;
+    group.remove(mesh);
+    mesh.geometry.dispose();
     route.chunks.delete(chunkIndex);
   }
 
   function renderRouteChunk(route, chunkIndex) {
-    const first = chunkIndex * ROUTE_CHUNK_SIZE;
-    const start = Math.max(0, first - 1);
-    const end = Math.min(route.points.length, first + ROUTE_CHUNK_SIZE + 1);
-    const heights = route.heights.slice(start, end);
+    const start = chunkIndex * ROUTE_CHUNK_SIZE;
+    const end = Math.min(route.points.length - 1, start + ROUTE_CHUNK_SIZE);
+    const endExclusive = end + 1;
+    const heights = route.heights.slice(start, endExclusive);
     if (heights.length < 2 || !fillMissingHeights(heights)) {
       disposeRouteChunk(route, chunkIndex);
       return;
     }
 
     const positions = [];
-    for (let i = start; i < end; i++) {
-      positions.push(route.points[i].x, route.points[i].y, heights[i - start] + TERRAIN_LIFT);
+    for (let i = start; i < endExclusive; i++) {
+      const point = route.points[i];
+      const height = heights[i - start];
+      const previous = route.points[Math.max(start, i - 1)];
+      const next = route.points[Math.min(end, i + 1)];
+      let dx = next.x - previous.x;
+      let dy = next.y - previous.y;
+      let length = Math.hypot(dx, dy);
+      if (length < 1e-6) {
+        dx = next.x - point.x;
+        dy = next.y - point.y;
+        length = Math.hypot(dx, dy);
+      }
+      if (length < 1e-6) {
+        dx = point.x - previous.x;
+        dy = point.y - previous.y;
+        length = Math.hypot(dx, dy);
+      }
+      if (length < 1e-6) {
+        dx = 1;
+        dy = 0;
+        length = 1;
+      }
+      const offsetX = (-dy / length) * RIBBON_HALF_WIDTH;
+      const offsetY = (dx / length) * RIBBON_HALF_WIDTH;
+      const lower = height - RIBBON_HALF_HEIGHT;
+      const upper = height + RIBBON_HALF_HEIGHT;
+      positions.push(
+        point.x + offsetX, point.y + offsetY, lower,
+        point.x + offsetX, point.y + offsetY, upper,
+        point.x - offsetX, point.y - offsetY, lower,
+        point.x - offsetX, point.y - offsetY, upper,
+      );
+    }
+    const indices = [];
+    for (let i = 0; i < heights.length - 1; i++) {
+      const startVertex = i * 4;
+      const endVertex = startVertex + 4;
+      addQuad(indices, startVertex, startVertex + 1, endVertex + 1, endVertex);
+      addQuad(indices, startVertex + 2, endVertex + 2, endVertex + 3, startVertex + 3);
+      addQuad(indices, startVertex + 1, startVertex + 3, endVertex + 3, endVertex + 1);
+      addQuad(indices, startVertex, endVertex, endVertex + 2, startVertex + 2);
     }
 
     disposeRouteChunk(route, chunkIndex);
-    const underlayGeometry = new LineGeometry().setPositions(positions);
-    const visibleGeometry = new LineGeometry().setPositions(positions);
-    addLine(group, underlayGeometry, underlayMaterial, 10_000);
-    addLine(group, visibleGeometry, visibleMaterial, 10_001);
-    route.chunks.set(chunkIndex, group.children.slice(-2));
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setIndex(indices);
+    const mesh = new THREE.Mesh(geometry, ribbonMaterial);
+    mesh.renderOrder = 10_001;
+    mesh.frustumCulled = false;
+    group.add(mesh);
+    route.chunks.set(chunkIndex, mesh);
   }
 
-  function makeRoute(trace) {
-    const points = resampleTrace(trace);
-    if (points.length < 2) return null;
-    const route = { points, heights: Array(points.length).fill(null), chunks: new Map() };
+  function makeRoute(trace, followTerrain) {
+    const data = tracePoints(trace);
+    if (!data) return null;
+    const { points, elevations } = data;
+    const heights = elevations.map((elevation) => (
+      !followTerrain && Number.isFinite(elevation) ? elevation : null
+    ));
+    const route = { points, heights, chunks: new Map() };
     return route;
   }
 
@@ -285,6 +297,9 @@ export function installGpxOverlay(view, tilesLayer) {
         let chunks = dirtyChunks.get(route);
         if (!chunks) dirtyChunks.set(route, chunks = new Set());
         chunks.add(Math.floor(index / ROUTE_CHUNK_SIZE));
+        if (index > 0 && index % ROUTE_CHUNK_SIZE === 0) {
+          chunks.add(Math.floor(index / ROUTE_CHUNK_SIZE) - 1);
+        }
         sampled++;
       }
 
@@ -346,21 +361,23 @@ export function installGpxOverlay(view, tilesLayer) {
   function rebuildRoutes() {
     routeGeneration++;
     pendingSamples.clear();
-    for (const route of routes) disposeRouteLines(route);
+    for (const route of routes) disposeRouteMeshes(route);
     routeSampleBuckets.clear();
-    routes = activeTraces.map(makeRoute).filter(Boolean);
+    routes = activeTraces.map((trace) => makeRoute(trace, activeFollowTerrain)).filter(Boolean);
     const refs = [];
     for (const route of routes) {
-      for (let i = 0; i < route.points.length; i += HEIGHT_SAMPLE_STRIDE) {
-        addRouteSample(route, i, refs);
+      for (let i = 0; i < route.points.length; i++) {
+        if (!Number.isFinite(route.heights[i])) addRouteSample(route, i, refs);
       }
-      const lastIndex = route.points.length - 1;
-      if ((lastIndex % HEIGHT_SAMPLE_STRIDE) !== 0) addRouteSample(route, lastIndex, refs);
+      const chunkCount = Math.ceil((route.points.length - 1) / ROUTE_CHUNK_SIZE);
+      for (let chunkIndex = 0; chunkIndex < chunkCount; chunkIndex++) {
+        renderRouteChunk(route, chunkIndex);
+      }
     }
+    if (routes.length) view.notifyChange(view.camera3D);
     return queueSamples(refs);
   }
 
-  updateResolution();
   if (tilesLayer.tilesRenderer.forEachLoadedModel) {
     tilesLayer.tilesRenderer.forEachLoadedModel((scene) => {
       visitMeshes(scene, (mesh) => addTerrainMesh(mesh, new Set()));
@@ -371,7 +388,6 @@ export function installGpxOverlay(view, tilesLayer) {
   view.scene.add(group);
   redrawActiveTraces = rebuildRoutes;
   rebuildRoutes();
-  window.addEventListener("resize", updateResolution);
   tilesLayer.addEventListener("load-model", onLoadModel);
   tilesLayer.addEventListener("dispose-model", onDisposeModel);
 
@@ -381,14 +397,12 @@ export function installGpxOverlay(view, tilesLayer) {
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       tilesLayer.removeEventListener("load-model", onLoadModel);
       tilesLayer.removeEventListener("dispose-model", onDisposeModel);
-      window.removeEventListener("resize", updateResolution);
       routeGeneration++;
       pendingSamples.clear();
-      for (const route of routes) disposeRouteLines(route);
+      for (const route of routes) disposeRouteMeshes(route);
       group.removeFromParent();
-      underlayMaterial.dispose();
-      visibleMaterial.dispose();
-      if (redrawActiveTraces === rebuildRoutes) redrawActiveTraces = () => {};
+      ribbonMaterial.dispose();
+      if (redrawActiveTraces === rebuildRoutes) redrawActiveTraces = () => Promise.resolve();
     },
   };
 }

@@ -3,11 +3,11 @@ import * as THREE from "three";
 import { searchWaypoints } from "./camptocampApi.js";
 import { initCompass } from "./compass.js";
 import { IS_MOBILE } from "./deviceInfo.js";
+import { initGpsCamera } from "./gpxCamera.js";
 import { initHdAvailability } from "./hdAvailability.js";
-import { initGpsCamera } from "./gpsCamera.js";
 import { setShadowLift } from "./layers.js";
-import { webMercatorToWgs84 } from "./proj.js";
 import { showPoiPanel } from "./poiLayer.js";
+import { webMercatorToWgs84 } from "./proj.js";
 import { setSlopeLayerEnabled } from "./tilesTexture.js";
 import { WMTS_SOURCE_MAX_ZOOM, mercTileAt } from "./wmts.js";
 import {
