@@ -79,7 +79,7 @@ export function initEnvironment(view) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = view.scene;
-  let lightingMode = "relief";
+  let lightingMode = "simple";
   let sunDate = new Date();
   let shadowsEnabled = true;
   let sunDirectionMode = "solar";
@@ -221,12 +221,12 @@ export function initEnvironment(view) {
   }
 
   function setLightingMode(mode) {
-    if (mode !== "relief" && mode !== "sun") {
+    if (mode !== "simple" && mode !== "sun") {
       throw new TypeError(`Unknown lighting mode: ${mode}`);
     }
     lightingMode = mode;
 
-    if (mode === "relief") {
+    if (mode === "simple") {
       sun.intensity = 0.35;
       ambient.intensity = 1.0;
       const c = drawSky(0.5);
@@ -245,10 +245,7 @@ export function initEnvironment(view) {
     if (direction !== "east" && direction !== "west") {
       throw new TypeError(`Unknown simple sun direction: ${direction}`);
     }
-    const eastWest = direction === "east" ? 1 : -1;
-    _sunDir.set(eastWest, 0, 1).normalize();
-    setSunDirection(_sunDir);
-    if (lightingMode === "relief") view.notifyChange(view.camera3D);
+    setAdvancedSunDirection(direction === "east" ? 90 : 270, 70);
   }
 
   function setSunDirectionMode(mode) {
@@ -274,7 +271,9 @@ export function initEnvironment(view) {
     }
     manualAzimuth = azimuth;
     manualElevation = elevation;
-    if (lightingMode === "sun" && sunDirectionMode === "manual") applyManualSunDirection();
+    if ((lightingMode === "sun" && sunDirectionMode === "manual") || lightingMode === "simple") {
+      applyManualSunDirection();
+    }
   }
 
   function setDirectionalIntensity(coefficient) {
@@ -297,8 +296,8 @@ export function initEnvironment(view) {
     view.notifyChange(view.camera3D);
   }
 
-  function setAdvancedLightingParameters(ambientCoefficient, fillLightCoefficient) {
-    setTerrainLightingParameters(ambientCoefficient, fillLightCoefficient);
+  function setAdvancedLightingParameters(ambientCoefficient) {
+    setTerrainLightingParameters(ambientCoefficient);
     view.notifyChange(view.camera3D);
   }
 
@@ -336,7 +335,7 @@ export function initEnvironment(view) {
     renderer.properties.dispose();
   }
 
-  setLightingMode("relief");
+  setLightingMode("simple");
   return {
     setSunDate,
     setLightingMode,

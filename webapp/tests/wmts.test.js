@@ -27,7 +27,6 @@ const {
   replaceMeshMaterial,
   DEFAULT_TERRAIN_AMBIENT_INTENSITY,
   DEFAULT_TERRAIN_DIRECTIONAL_INTENSITY,
-  DEFAULT_TERRAIN_FILL_LIGHT_RATIO,
   setTerrainDirectionalIntensity,
   setTerrainLightingParameters,
 } = await import("../src/layers.js");
@@ -61,14 +60,14 @@ function stubFetch(urls, respond = () => OK) {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 describe("wmtsTexture", () => {
-  it("uses ambient, sky fill, and opposing directional lights without the snow threshold", () => {
+  it("uses ambient and direct lighting without the snow threshold", () => {
     const existing = buildVerticalDiffuseMaterial(null);
     expect(existing.uniforms.uDirectionalIntensity.value).toBeCloseTo(DEFAULT_TERRAIN_DIRECTIONAL_INTENSITY);
     expect(existing.uniforms.uAmbientIntensity.value).toBeCloseTo(DEFAULT_TERRAIN_AMBIENT_INTENSITY);
-    expect(existing.uniforms.uFillLightRatio.value).toBeCloseTo(DEFAULT_TERRAIN_FILL_LIGHT_RATIO);
-    expect(existing.fragmentShader).toContain("vec3 fillDirection = normalize(vec3(-uSunDir.x, -uSunDir.y, uSunDir.z))");
+    expect(existing.uniforms).not.toHaveProperty("uFillLightRatio");
     expect(existing.fragmentShader).toContain("vec3 ambient = SKY_COLOR * uAmbientIntensity * hemisphere");
-    expect(existing.fragmentShader).toContain("vec3 lighting = ambient + vec3(direct + fill)");
+    expect(existing.fragmentShader).toContain("vec3 lighting = ambient + vec3(direct)");
+    expect(existing.fragmentShader).not.toContain("fillDirection");
     expect(existing.fragmentShader).toContain("float sunlight = sunVisible * max(0.0, uSunDir.z)");
     expect(existing.fragmentShader).not.toContain("terrainSlope");
     expect(existing.fragmentShader).not.toContain("SNOW_MAX_SLOPE");
@@ -80,13 +79,12 @@ describe("wmtsTexture", () => {
     const future = buildVerticalDiffuseMaterial(null);
     expect(future.uniforms.uDirectionalIntensity.value).toBeCloseTo(0.75);
 
-    setTerrainLightingParameters(0.3, DEFAULT_TERRAIN_FILL_LIGHT_RATIO);
+    setTerrainLightingParameters(0.3);
     expect(existing.uniforms.uAmbientIntensity.value).toBeCloseTo(0.3);
-    expect(existing.uniforms.uFillLightRatio.value).toBeCloseTo(DEFAULT_TERRAIN_FILL_LIGHT_RATIO);
     expect(future.uniforms.uAmbientIntensity.value).toBeCloseTo(0.3);
 
     setTerrainDirectionalIntensity(DEFAULT_TERRAIN_DIRECTIONAL_INTENSITY);
-    setTerrainLightingParameters(DEFAULT_TERRAIN_AMBIENT_INTENSITY, DEFAULT_TERRAIN_FILL_LIGHT_RATIO);
+    setTerrainLightingParameters(DEFAULT_TERRAIN_AMBIENT_INTENSITY);
     replaceMeshMaterial({ material: existing }, future);
     replaceMeshMaterial({ material: future }, null);
   });

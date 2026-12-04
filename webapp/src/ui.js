@@ -207,15 +207,13 @@ function initEnvPanel(view, {
   const directionalIntensityValue = document.getElementById("directional-light-intensity-value");
   const ambientIntensity = document.getElementById("ambient-intensity");
   const ambientIntensityValue = document.getElementById("ambient-intensity-value");
-  const opposingFill = document.getElementById("opposing-fill");
-  const opposingFillValue = document.getElementById("opposing-fill-value");
   const sunAzimuth = document.getElementById("sun-azimuth");
   const sunAzimuthValue = document.getElementById("sun-azimuth-value");
   const sunElevation = document.getElementById("sun-elevation");
   const sunElevationValue = document.getElementById("sun-elevation-value");
 
   function applyAdvancedDirection() {
-    const lightingMode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
+    const lightingMode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "simple";
     if (lightingMode !== "sun") return;
     const source = [...advancedSunSources].find((input) => input.checked)?.value ?? "solar";
     setSunDirectionMode(source);
@@ -233,7 +231,7 @@ function initEnvPanel(view, {
   }
 
   function applyLightingMode() {
-    const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
+    const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "simple";
     const isSunMode = mode === "sun";
     setLightingMode(mode);
     simpleControls.hidden = isSunMode;
@@ -250,7 +248,7 @@ function initEnvPanel(view, {
   }
 
   function applyDirectionalIntensity() {
-    const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "relief";
+    const mode = [...lightingModeInputs].find((input) => input.checked)?.value ?? "simple";
     const source = [...advancedSunSources].find((input) => input.checked)?.value ?? "solar";
     if (mode === "sun" && source === "solar") return;
     const coefficient = Number(directionalIntensity.value);
@@ -260,10 +258,8 @@ function initEnvPanel(view, {
 
   function applyAdvancedLightingParameters() {
     const ambientCoefficient = Number(ambientIntensity.value);
-    const opposingFillCoefficient = Number(opposingFill.value);
-    setAdvancedLightingParameters(ambientCoefficient, opposingFillCoefficient);
+    setAdvancedLightingParameters(ambientCoefficient);
     ambientIntensityValue.textContent = ambientCoefficient.toFixed(2);
-    opposingFillValue.textContent = opposingFillCoefficient.toFixed(2);
   }
 
   setShadowsEnabled(shadowsInput.checked);
@@ -278,9 +274,7 @@ function initEnvPanel(view, {
     input.addEventListener("change", applyAdvancedDirection);
   }
   directionalIntensity.addEventListener("input", applyDirectionalIntensity);
-  for (const input of [ambientIntensity, opposingFill]) {
-    input.addEventListener("input", applyAdvancedLightingParameters);
-  }
+  ambientIntensity.addEventListener("input", applyAdvancedLightingParameters);
   sunAzimuth.addEventListener("input", applyAdvancedDirection);
   sunElevation.addEventListener("input", applyAdvancedDirection);
 

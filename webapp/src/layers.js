@@ -13,10 +13,8 @@ let currentBrightness = 1.0;
 let currentLit = 1.0;
 export const DEFAULT_TERRAIN_DIRECTIONAL_INTENSITY = 0.75;
 export const DEFAULT_TERRAIN_AMBIENT_INTENSITY = 0.25;
-export const DEFAULT_TERRAIN_FILL_LIGHT_RATIO = 0.25;
 let currentDirectionalIntensity = DEFAULT_TERRAIN_DIRECTIONAL_INTENSITY;
 let currentAmbientIntensity = DEFAULT_TERRAIN_AMBIENT_INTENSITY;
-let currentFillLightRatio = DEFAULT_TERRAIN_FILL_LIGHT_RATIO;
 const verticalDiffuseMaterials = new Set();
 const textureUsers = new WeakMap();
 const retiredTextures = new WeakSet();
@@ -61,21 +59,14 @@ export function setTerrainDirectionalIntensity(coefficient) {
   }
 }
 
-export function setTerrainLightingParameters(ambientCoefficient, fillLightCoefficient) {
-  for (const [name, value] of [
-    ["Ambient coefficient", ambientCoefficient],
-    ["Opposing fill coefficient", fillLightCoefficient],
-  ]) {
-    if (!Number.isFinite(value) || value < 0 || value > 1) {
-      throw new RangeError(`${name} must be between 0 and 1: ${value}`);
-    }
+export function setTerrainLightingParameters(ambientCoefficient) {
+  if (!Number.isFinite(ambientCoefficient) || ambientCoefficient < 0 || ambientCoefficient > 1) {
+    throw new RangeError(`Ambient coefficient must be between 0 and 1: ${ambientCoefficient}`);
   }
 
   currentAmbientIntensity = ambientCoefficient;
-  currentFillLightRatio = fillLightCoefficient;
   for (const mat of verticalDiffuseMaterials) {
     mat.uniforms.uAmbientIntensity.value = currentAmbientIntensity;
-    mat.uniforms.uFillLightRatio.value = currentFillLightRatio;
   }
 }
 
@@ -122,7 +113,6 @@ export function buildVerticalDiffuseMaterial(
       uLit: { value: currentLit },
       uDirectionalIntensity: { value: currentDirectionalIntensity },
       uAmbientIntensity: { value: currentAmbientIntensity },
-      uFillLightRatio: { value: currentFillLightRatio },
       uSunDir: { value: getSunDirection().clone() },
     },
     vertexShader: `
@@ -163,7 +153,6 @@ export function buildVerticalDiffuseMaterial(
       uniform float uLit;
       uniform float uDirectionalIntensity;
       uniform float uAmbientIntensity;
-      uniform float uFillLightRatio;
       uniform vec3 uSunDir;
       const vec3 SKY_COLOR = vec3(0.72, 0.83, 1.0);
       varying vec2 vUv;
@@ -189,21 +178,18 @@ export function buildVerticalDiffuseMaterial(
         vec4 slope = texture2D(uSlopeMap, vUv * uSlopeUvTransform.xy + uSlopeUvTransform.zw);
         c.rgb = mix(c.rgb, slope.rgb, slope.a * uSlopeOpacity);
         #endif
-        vec3 fillDirection = normalize(vec3(-uSunDir.x, -uSunDir.y, uSunDir.z));
         float hemisphere = clamp(0.5 + 0.5 * normal.z, 0.0, 1.0);
         vec3 ambient = SKY_COLOR * uAmbientIntensity * hemisphere;
         float sunVisible = smoothstep(-0.1, 0.1, uSunDir.z);
         float sunlight = sunVisible * max(0.0, uSunDir.z);
         float direct = sunlight * uDirectionalIntensity
           * max(0.0, dot(normal, uSunDir));
-        float fill = sunlight * uDirectionalIntensity * uFillLightRatio
-          * max(0.0, dot(normal, fillDirection));
         #if defined( USE_SHADOWMAP ) && NUM_DIR_LIGHT_SHADOWS > 0
           direct *= getShadow(directionalShadowMap[0], directionalLightShadows[0].shadowMapSize,
             directionalLightShadows[0].shadowIntensity, directionalLightShadows[0].shadowBias,
             directionalLightShadows[0].shadowRadius, vDirectionalShadowCoord[0]);
         #endif
-        vec3 lighting = ambient + vec3(direct + fill);
+        vec3 lighting = ambient + vec3(direct);
         vec3 d = mix(vec3(1.0), lighting, uLit);
         // Shadow lift: brightens dark pixels more than bright
         // ones (reduces contrast) instead of a flat multiply, which would blow out highlights.

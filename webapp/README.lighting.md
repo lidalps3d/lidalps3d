@@ -13,8 +13,7 @@ Terrain texture or one fixed fallback color
         ▼
 Atmospheric ambient reflection
         │
-        ├─ Main directional sun (casts shadows in Advanced mode)
-        └─ Opposing fill sun (fixed at 25% by default; never casts shadows)
+        └─ Main directional sun (casts shadows in Advanced mode)
                  │
                  ▼
 Shadow-lift color correction
@@ -31,26 +30,19 @@ In shader terms:
 ```text
 sunlight = smoothstep(-0.1, 0.1, sunDirection.z) * max(sunDirection.z, 0)
 key = sunlight * max(dot(normal, sunDirection), 0) * sunIntensity
-fill = sunlight * max(dot(normal, oppositeSunDirection), 0) * sunIntensity * fillRatio
 ambient = skyColor * ambientReflection * hemisphere
-lighting = ambient + keyWithOptionalShadow + fill
+lighting = ambient + keyWithOptionalShadow
 ```
 
-The fill sun has the same elevation as the main sun and an azimuth 180 degrees
-opposite. It softens the dark side of the terrain without changing the
-direction of the cast shadows. Both directional terms are additionally scaled
-by the sun's height, so the astronomical sun intensity follows date and time.
+The direct-light term is scaled by the sun's height, so the astronomical sun
+intensity follows date and time.
 The ambient control scales only the atmospheric sky reflection; there is no
 separate constant ambient floor or ground-color fill.
 
 The lighting controls are coefficients, not percentages of the final pixel
 brightness. A coefficient of `1.0` means the full corresponding shader
-multiplier. The shader adds ambient, direct, and opposing-fill contributions,
-so their combined value can exceed `1.0`; the displayed color can then clip at
-white. In particular, an opposing-fill coefficient of `1.0` means a multiplier
-equal to the main light before the surface-angle factor, not a guarantee of
-100% final brightness. The direct-light term is affected by shadows; opposing
-fill and ambient are not.
+multiplier. The direct-light term is affected by shadows; ambient reflection is
+not.
 
 There is no separate relief multiplier or snow/rock slope classification.
 Terrain normals produce relief through the two directional lights. Pixels
@@ -60,11 +52,10 @@ without a usable terrain texture use one fixed brown fallback color.
 
 ### Simple
 
-- Selects a fixed East or West main-light direction at a 45-degree elevation.
+- Selects a fixed East or West main-light direction at a 70-degree elevation.
 - Defaults to West.
 - Uses the main-light intensity control.
-- Uses the current atmospheric reflection and opposing-fill values; their
-  controls are only shown in Advanced mode.
+- Uses the current atmospheric reflection.
 - Does not enable shadow maps.
 
 ### Advanced
@@ -74,8 +65,8 @@ The main light direction can be either:
 - **Date / time**: calculates the sun direction for the selected date and time.
 - **Manual**: exposes azimuth (0–360 degrees) and elevation (0–90 degrees).
 
-Advanced controls expose ambient-reflection intensity and the opposing-fill
-ratio. When the direction is manual, the main-light intensity is adjustable;
+Advanced controls expose ambient-reflection intensity. When the direction is
+manual, the main-light intensity is adjustable;
 when using date/time, the sun's height controls it and the intensity slider is
 hidden. Shadow activation, shadow lift, and fog are also adjustable.
 
@@ -85,11 +76,11 @@ and +Z is up.
 
 ## Coefficients and fixed values
 
-- Main-light intensity, ambient reflection, opposing fill, shadow lift, and
-  fog use coefficients from `0.00` to `1.00`. These coefficients are not
+- Main-light intensity, ambient reflection, shadow lift, and fog use
+  coefficients from `0.00` to `1.00`. These coefficients are not
   normalized against each other or capped to a combined total of `1.00`.
 - Simple mode and manual direction default to a main-light coefficient of
-  `0.75`. Ambient reflection and opposing fill both default to `0.25`.
+  `0.75`. Ambient reflection defaults to `0.25`.
   In date/time mode, the main-light control is hidden and the sun's elevation
   scales the direct and fill terms instead.
 - Shadow lift maps its coefficient to the existing shader factor `1 + c`:
